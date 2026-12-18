@@ -32,3 +32,19 @@ export function tiltButton({ particles, toast }: { particles: Particles; toast: 
   };
   buttons.forEach((b) => b.addEventListener('click', press));
 }
+
+/** `?fps` shows the frame rate and the particle count on the page itself, to measure a real phone. Nothing is sent or kept. */
+export function fpsMeter(): void {
+  if (!new URLSearchParams(location.search).has('fps')) return;
+  const box = el('div', 'fpsbox'); document.body.append(box);
+  let last = performance.now(), frames = 0;
+  const tick = (now: number) => {
+    frames++;
+    if (now - last >= 1000) {
+      box.textContent = `${(frames * 1000 / (now - last)).toFixed(0)} fps · ${document.documentElement.dataset.particles} particles`;
+      last = now; frames = 0;
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}

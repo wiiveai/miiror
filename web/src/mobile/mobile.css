@@ -1,6 +1,7 @@
 /*
  * Phone layout, 900 px and narrower. The particle canvas draws only inside the stage's own box (src/mobile/clip.ts),
  * and a section with no stage gets none, so particles never sit behind body text.
+ * The grain overlay blends over the canvas on every frame, which a phone's GPU pays for, so it is off here.
  * svh is the viewport with the iOS address bar showing, so nothing jumps when it folds away. lvh is the largest it gets.
  */
 .tiltbtn{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);pointer-events:auto;min-height:44px;padding:0 18px;border:1px solid var(--line);border-radius:999px;background:var(--panel);font:500 12px/1 var(--mono);white-space:nowrap;cursor:pointer}
@@ -11,6 +12,7 @@
   main,footer{z-index:auto}
   #gl{width:100%;height:100vh;height:100lvh;z-index:3;background:var(--bg);transition:background-color 1s var(--ease)}
 
+  body::after{display:none}
   .hud{padding:calc(env(safe-area-inset-top,0px) + 10px) var(--pad) 10px;background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
   .mark{font-size:22px}
 
@@ -37,6 +39,9 @@
   .node{max-width:7.6rem;white-space:normal;line-height:1.2;overflow-wrap:anywhere;font-size:12px}
   .node small{font-size:11px}
   .node small+small{display:none}
+  .node{left:clamp(calc(var(--pad) + 4.2rem),calc(50% + var(--u,160px)*var(--x)),calc(100% - var(--pad) - 4.2rem))}
+  .node.l{left:max(var(--pad),calc(50% + var(--u,160px)*var(--x)))}
+  .node.r{left:min(calc(100% - var(--pad)),calc(50% + var(--u,160px)*var(--x)))}
   .node.r{transform:translate(-100%,14px);text-align:right}
   .node.r.up{transform:translate(-100%,calc(-100% - 14px))}
   .node.l{transform:translate(0,14px);text-align:left}
@@ -46,3 +51,4 @@
   .toast{bottom:calc(env(safe-area-inset-bottom,0px) + 20px)}
   footer{padding:8vh var(--pad) calc(7vh + env(safe-area-inset-bottom,0px))}
 }
+.fpsbox{position:fixed;left:8px;bottom:calc(env(safe-area-inset-bottom,0px) + 8px);z-index:50;padding:6px 8px;border-radius:4px;background:var(--fg);color:var(--bg);font:600 11px/1 var(--mono);pointer-events:none}
