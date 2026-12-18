@@ -18,7 +18,9 @@ RestartSec=2
 LimitNOFILE=65536
 
 # The edge is not root. It gets exactly 2 capabilities: bind ports 53, 80 and
-# 443, and open raw sockets to read handshakes and run traceroute.
+# 443, and open raw sockets to read handshakes and run traceroute. The edge
+# reads each visitor's SYN from an AF_PACKET socket (edge/tcpfp), so if
+# RestrictAddressFamilies is ever set here it must list AF_PACKET.
 AmbientCapabilities=CAP_NET_RAW CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_RAW CAP_NET_BIND_SERVICE
 NoNewPrivileges=true

@@ -104,7 +104,7 @@ The unit has `ProtectSystem=strict`, so the edge can write 2 folders and nothing
 
 ### What the edge doesn't do yet
 
-The edge in `edge/` listens on 443, 80 and, because `DNS_A` is set, 53. It doesn't run a traceroute yet. The firewall rule for ICMP and the `CAP_NET_RAW` capability are here so that can ship without an infra change.
+The edge in `edge/` listens on 443, 80 and, because `DNS_A` is set, 53, and reads each visitor's SYN from a packet socket, which is what `CAP_NET_RAW` is for today. It doesn't run a traceroute yet. The firewall rule for ICMP is here so that can ship without an infra change.
 
 Port 53 needs nothing new on the VM: `CAP_NET_BIND_SERVICE` covers it, the firewall already lets 53/udp and 53/tcp in, and the DNS server writes only to `/var/lib/miiror/acme`.
 
@@ -236,7 +236,7 @@ tofu fmt -check -recursive
 tofu init -backend=false
 tofu validate
 tofu test
-bash tests/static_checks.sh   # no load balancer or CDN, no IAM grant beyond the 7 listed, no logs, no key
+bash tests/static_checks.sh   # no load balancer or CDN, no IAM grant beyond the 7 listed, no logs, no key, the unit keeps what the SYN capture needs
 bash tests/deploy_test.sh     # miiror-deploy: hashes, health check, rollback
 bash tests/log_ttl_test.sh    # miiror-log-ttl: prunes while the edge is down
 shellcheck files/*.sh tests/*.sh

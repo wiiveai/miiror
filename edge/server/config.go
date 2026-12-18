@@ -5,6 +5,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/wiiveai/miiror/edge/tcpfp"
 )
 
 // ACME directories. Use staging while testing a deploy, so mistakes don't
@@ -33,6 +35,9 @@ type Config struct {
 	KeyFile  string // TLS_KEY_FILE
 
 	DNS DNSConfig // DNS_* and ASN_FILE, see dns.go
+	// TCP is not read from the environment: Run sets it when the SYN
+	// capture starts. Nil leaves tcp out of the readout.
+	TCP *tcpfp.Sniffer
 }
 
 // maxLogTTLHours is a year. Far past it the TTL overflows a time.Duration

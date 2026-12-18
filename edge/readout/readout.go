@@ -19,10 +19,11 @@ import (
 
 	"github.com/wiiveai/miiror/edge/ja4"
 	"github.com/wiiveai/miiror/edge/peek"
+	"github.com/wiiveai/miiror/edge/tcpfp"
 )
 
 // Readout mirrors the contract. Fields the edge can't fill yet (geo,
-// network, anonymizer, tcp, tls.library) are not declared, so they
+// network, anonymizer, tls.library) are not declared, so they
 // can't be sent by accident.
 type Readout struct {
 	V           int      `json:"v"`
@@ -33,6 +34,8 @@ type Readout struct {
 	Headers     *Headers `json:"headers,omitempty"`
 	DNS         *DNS     `json:"dns,omitempty"`
 	LogTTLHours int      `json:"logTtlHours"`
+
+	TCP *tcpfp.Readout `json:"tcp,omitempty"`
 }
 
 type IP struct {
@@ -70,6 +73,9 @@ type Headers struct {
 type Handler struct {
 	LogTTLHours int
 	DNSToken    func() string // makes a one-time DNS label, nil when the edge runs no DNS
+
+	// TCP is nil when the edge may not capture packets: tcp is then left out.
+	TCP *tcpfp.Sniffer
 }
 
 func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -81,6 +87,7 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	out := Build(r, peek.FromContext(r.Context()))
 	out.LogTTLHours = h.LogTTLHours
+	out.TCP = h.TCP.Lookup(r.RemoteAddr)
 	if h.DNSToken != nil {
 		out.DNS = &DNS{Token: h.DNSToken()}
 	}
