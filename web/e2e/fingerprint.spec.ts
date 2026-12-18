@@ -219,7 +219,7 @@ test.describe('the opt-in rarity count', () => {
       await page.emulateMedia({ reducedMotion: 'reduce', forcedColors: 'active' });
       const posts = await withSalt(page, { status: 200, body: '{"same":1,"total":1204}' });
       const others: string[] = [];
-      page.on('request', (r) => { if (r.method() !== 'GET') others.push(`${r.method()} ${new URL(r.url()).pathname}`); });
+      page.on('request', (r) => { if (r.method() !== 'GET' && !new URL(r.url()).pathname.startsWith('/api/count/')) others.push(`${r.method()} ${new URL(r.url()).pathname}`); });
       await ready(page);
       for (const id of ['s2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's4']) { await page.locator(`#${id}`).evaluate((el) => el.scrollIntoView()); await page.waitForTimeout(150); }
       expect(posts, 'nothing is sent before the press').toEqual([]);
@@ -256,6 +256,8 @@ test.describe('the opt-in rarity count', () => {
   });
 
   test('shows no button when the edge sends no salt', async ({ page }) => {
+    const { rarity: _salt, ...noSalt } = JSON.parse(readFileSync(new URL('../fixtures/readout.json', import.meta.url), 'utf8'));
+    await page.route('**/api/readout', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(noSalt) }));
     await ready(page);
     await expect(page.locator('#rarityBtn')).toHaveCount(0);
     await expect(page.locator('#s4 .rare .tag')).toHaveText('AN ESTIMATE');

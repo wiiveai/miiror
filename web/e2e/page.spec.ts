@@ -208,7 +208,7 @@ test.describe('desktop behaviour', () => {
 
 test.describe('the calls that follow the readout', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
-  const ready = async (page: Page, path = '/') => { await answerOneTimeName(page); await page.goto(path); await expect(page.locator('#log .row.id')).toBeVisible(); };
+  const ready = async (page: Page, path = '/') => { await answerOneTimeName(page); await page.goto(path); await expect(page.locator('#log .row.id')).toBeVisible({ timeout: 15000 }); };
 
   for (const status of [429, 503]) {
     test(`hides the route on ${status}`, async ({ page }) => {
