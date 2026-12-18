@@ -12,7 +12,7 @@ export function wireShare(card: HTMLCanvasElement, toast: Toast): void {
   $('#shareBtn').addEventListener('click', async () => {
     const b = await blob(); if (!b) return;
     const f = new File([b], 'miiror.png', { type: 'image/png' });
-    if (navigator.canShare?.({ files: [f] })) navigator.share({ files: [f], text: 'Trackable without a single cookie. miiror.com' }).catch(() => {});
+    if (navigator.canShare?.({ files: [f] })) navigator.share({ files: [f], text: 'Trackable without a single cookie. https://miiror.com/?from=share' }).catch(() => {});
     else toast("This browser can't open a share sheet. Download the image instead.");
   });
 }
