@@ -181,7 +181,10 @@ for (const [app, userAgent] of Object.entries(WEBVIEWS)) {
       const errors: string[] = [], foreign: string[] = [];
       page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
       page.on('pageerror', (e) => errors.push(String(e)));
-      page.on('request', (r) => { if (!/^(data|blob):/.test(r.url()) && new URL(r.url()).origin !== new URL(baseURL!).origin) foreign.push(r.url()); });
+      // The one-time name is the only other host the page may ask for. Nothing listens there in dev.
+      const oneTime = /^https:\/\/[0-9a-f]{40}\.d\.localhost\/x$/;
+      await page.route(oneTime, (route) => route.fulfill({ status: 204 }));
+      page.on('request', (r) => { if (!/^(data|blob):/.test(r.url()) && !oneTime.test(r.url()) && new URL(r.url()).origin !== new URL(baseURL!).origin) foreign.push(r.url()); });
       await page.goto('/');
       await expect(page.locator('#log .row.id')).toBeVisible();
       await page.locator('#s9').evaluate((el) => el.scrollIntoView());
