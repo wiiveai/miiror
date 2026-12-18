@@ -1,0 +1,44 @@
+name: geo-refresh
+
+# Downloads the month's DB-IP Lite databases and the Tor, VPN, relay and datacenter lists, checks them,
+# and keeps the folder edge/geo reads as an artifact. Nothing here runs per visit or sees a visitor.
+# DB-IP publishes on the 1st. The Tor and relay lists change daily, so run it by hand for a fresher copy.
+on:
+  schedule:
+    - cron: '17 5 3 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geo-refresh
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # Only GitHub's own actions, each pinned to a commit. jobs/geo-refresh/test/refresh.test.mjs fails on anything else.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      # pnpm comes from corepack, which ships with Node and checks the hash in package.json's packageManager.
+      - run: corepack enable pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @miiror/jobs-geo-refresh test
+      - name: Download and check
+        run: node jobs/geo-refresh/refresh.mjs
+      - name: Print the credit line and the hashes
+        run: cat data/geo/_meta.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: geo
+          path: data/geo
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 45

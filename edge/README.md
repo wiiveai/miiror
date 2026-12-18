@@ -7,13 +7,14 @@ The Go service on the VM. It ends TLS itself, answers `GET /api/readout` and ser
 - Listens on 443 with its own TLS. Certificates come from ACME (Let's Encrypt by default). Port 80 redirects to HTTPS.
 - Keeps a copy of each connection's raw ClientHello and computes its [JA4](https://github.com/FoxIO-LLC/ja4) from those bytes.
 - Watches the first HTTP/2 frames of each connection and builds the fingerprint `SETTINGS|WINDOW_UPDATE|PRIORITY|pseudo-header order`, for example `1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p` for Chrome.
-- Returns one JSON document per visit that validates against `contract/readout.schema.json`. Today it fills `ip`, `tls`, `h2`, `headers`, `logTtlHours` and `ms`. A field it can't fill is left out.
+- Returns one JSON document per visit that validates against `contract/readout.schema.json`. Today it fills `ip`, `geo`, `network`, `anonymizer`, `tls`, `h2`, `headers`, `logTtlHours` and `ms`. A field it can't fill is left out.
 - Serves `web/dist`. Files with a content hash in their name under `/assets/` are cached for a year. Everything else is revalidated.
 - Writes one log line per connection to one file: time, address, JA4, HTTP/2 fingerprint. A timer deletes lines before they reach `LOG_TTL_HOURS`. The file stops taking lines at 64 MiB until a prune makes room, and if a prune fails the file is emptied.
 - Sends `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and a `Content-Security-Policy` on every response. The policy is `default-src 'self'` plus `data:` and `blob:` images and inline style attributes, which is what `web` uses. It names no other host.
 - Takes the visitor's address from the TCP connection only. `X-Forwarded-For` and headers like it are never read.
 - Drops a client that stalls: 10 seconds to finish the TLS handshake and the request headers, 30 seconds for a request, 60 for a response, 2 minutes idle.
-- Makes no outbound request while serving a visit. The only calls out are to the ACME server, from a background task that loads certificates before visitors can use them.
+- Looks up city, network owner and Tor, VPN, relay and datacenter flags from files on the VM, so no lookup service sees the visitor's address. See `geo/README.md`.
+- Makes one outbound request while serving a visit, and only with `REVERSE_DNS=on`: a reverse DNS question for the visitor's address, to the VM's own resolver, cut off at 150 ms. The only other calls out are to the ACME server, from a background task that loads certificates before visitors can use them.
 
 ## Layout
 
@@ -24,6 +25,7 @@ The Go service on the VM. It ends TLS itself, answers `GET /api/readout` and ser
 | `h2fp` | passive HTTP/2 frame parser and fingerprint |
 | `peek` | the listener: TLS, plus the copy of the hello and the first HTTP/2 frames |
 | `readout` | builds the JSON from one request |
+| `geo` | city, network owner, owner kind, reverse DNS and anonymizer flags for one address, from local files |
 | `reqlog` | the log file and its expiry |
 | `server` | routing, static files, ACME, the redirect |
 
@@ -50,6 +52,8 @@ All from the environment. These are the exact names the binary reads. It reads n
 | `ACME_DIRECTORY_URL` | Let's Encrypt production | set to `https://acme-staging-v02.api.letsencrypt.org/directory` for staging |
 | `ACME_CACHE_DIR` | `/var/lib/miiror/acme` | where certificates and the account key are kept |
 | `ACME_EMAIL` | none | optional contact for the ACME account |
+| `GEO_DIR` | none | folder with the 6 files `jobs/geo-refresh` writes. Read once, at start. Unset, or a file missing: those readout fields are left out |
+| `REVERSE_DNS` | `off` | `on` asks the system resolver for the visitor address's PTR name, for 150 ms at most |
 | `TLS_CERT_FILE`, `TLS_KEY_FILE` | none | use a certificate from disk instead of ACME (local runs) |
 
 Run it locally with a throwaway certificate:

@@ -38,7 +38,7 @@ These are off because of rule 2 in `AGENTS.md`: the edge keeps request logs for 
 | Prefix | What | Who writes it |
 |---|---|---|
 | `fonts/` | the licensed font files. Never in this repo | the founder, by hand |
-| `datasets/` | the location database and the tracker snapshot | `jobs` |
+| `datasets/` | the tracker snapshot, and under `datasets/geo/` the 6 files `edge/geo` reads: the DB-IP Lite city and ASN databases and the Tor, VPN, relay and datacenter lists | `jobs`. `geo-refresh` stops at a workflow artifact, and someone copies it up by hand: see `jobs/geo-refresh/README.md` |
 | `releases/<release id>/` | `edge` and `web.tar.gz`. Deleted after 30 days | the deploy workflow |
 
 A release id is `<commit sha>-<run id>-<run attempt>`. Every attempt gets its own folder, because the deploy account can create objects but can't replace one.
@@ -60,7 +60,7 @@ On the VM, `miiror-deploy`:
 4. If that fails, points `current` back at the release that was live before, restarts, checks again, and exits non-zero either way so the workflow goes red. A first deploy has nothing to go back to and is left in place.
 5. Keeps 3 releases on the VM: the live one, the one before, and 1 more.
 
-Datasets live in `/opt/miiror/datasets`, shared by every release. A rollback does not put old datasets back.
+Datasets live in `/opt/miiror/datasets`, shared by every release. A rollback does not put old datasets back. The edge reads `datasets/geo` only when it starts, and a deploy is what restarts it, so new geo files go live with the next deploy: run the `deploy` workflow by hand after uploading them. The edge starts without them too, and then leaves `geo`, `network` and `anonymizer` out of the readout.
 
 The unit runs as the user `miiror`, not root, with `CAP_NET_RAW` and `CAP_NET_BIND_SERVICE` and no other capability.
 
@@ -80,6 +80,8 @@ The workflow skips itself until the repository variables in step 5 below are set
 | `ACME_HOSTS` | the `domain` variable |
 | `ACME_DIRECTORY_URL` | the `acme_directory_url` variable. Let's Encrypt production by default |
 | `ACME_CACHE_DIR` | `/var/lib/miiror/acme` |
+| `GEO_DIR` | `/opt/miiror/datasets/geo`, which `miiror-deploy` fills from `datasets/geo/` in the bucket. The edge reads it once, at start |
+| `REVERSE_DNS` | `on`. The edge asks the VM's resolver for the visitor address's PTR name and waits 150 ms at most |
 
 `TLS_CERT_FILE` and `TLS_KEY_FILE` are not set: they are for local runs and turn ACME off. `ACME_EMAIL` is optional and not set.
 

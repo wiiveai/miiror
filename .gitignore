@@ -12,3 +12,4 @@ dist/
 /.cache/
 /edge/edge
 *.pem
+/data/geo/

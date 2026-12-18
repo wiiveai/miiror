@@ -214,6 +214,8 @@ func TestKindOf(t *testing.T) {
 		{64496, "Example Motors, Inc.", KindCompany},
 		{64496, "Example Bank", KindCompany},
 		{64496, "Example s.r.o.", KindCompany},
+		{64496, "Example AS", KindCompany},
+		{64496, "user-A trading as Example", KindUnknown},
 		{64496, "Example", KindUnknown},
 		{64496, "City of Example", KindUnknown},
 		{64496, "", KindUnknown},

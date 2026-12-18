@@ -25,6 +25,9 @@ const (
 //  2. Words in the owner's name, in the order below. The first rule that
 //     matches wins.
 //
+// "as" counts as a company ending (Norway, Denmark) only as the last word:
+// "trading as" is not one.
+//
 // Step 2 is a guess and the README says how often it is wrong. A name that
 // matches no rule is "unknown": the edge would sooner say nothing than call
 // a home provider someone's employer.
@@ -36,7 +39,7 @@ var kindRules = []struct {
 	{KindMobile, regexp.MustCompile(`\b(mobile|mobil|movil|moviles|movistar|cellular|celular|cellco|mobilfunk|gsm)\b`)},
 	{KindHosting, regexp.MustCompile(`host|\b(cloud\w*|data ?cent(er|re)s?|servers?|vps|colo|colocation|dedicated|cdn|web ?services|hosting|rechenzentrum)\b`)},
 	{KindISP, regexp.MustCompile(`tele[ck]om|telekom|tele[fp]on|broadband|\w(net|link|com|tel)\b|\b(tele\w*|communications?|comunicac\w*|comunicaz\w*|kommunikation\w*|cable\w*|kabel\w*|fib(er|re|ra)\w*|internet|isp|wisp|networks?|net|online|wireless|wi-?fi|dsl|provedor\w*|provider|connect\w*|link|datacom\w*|infocom\w*|multimedia)\b`)},
-	{KindCompany, regexp.MustCompile(`\b(inc|incorporated|llc|ltd|ltda|limited|gmbh|ag|corp|corporation|co|company|sa|sas|srl|sarl|spa|bv|nv|plc|pty|oy|ab|as|kg|llp|lp|group|holdings?|bank|banco|insurance|kk|sdn|bhd|pvt|pt|ooo|jsc|pjsc|cjsc|eood|ood|doo|sro|zoo)\b`)},
+	{KindCompany, regexp.MustCompile(`\b(inc|incorporated|llc|ltd|ltda|limited|gmbh|ag|corp|corporation|co|company|sa|sas|srl|sarl|spa|bv|nv|plc|pty|oy|ab|kg|llp|lp|group|holdings?|bank|banco|insurance|kk|sdn|bhd|pvt|pt|ooo|jsc|pjsc|cjsc|eood|ood|doo|sro|zoo|z oo)\b|\bas\s*$`)},
 }
 
 // punct is stripped before the rules run, so "S.A." and "s.r.o." read as

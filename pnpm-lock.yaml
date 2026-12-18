@@ -8,6 +8,12 @@ importers:
 
   .: {}
 
+  jobs/geo-refresh:
+    dependencies:
+      mmdb-lib:
+        specifier: 3.0.5
+        version: 3.0.5
+
   jobs/trackers:
     dependencies:
       mmdb-lib:

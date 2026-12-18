@@ -234,6 +234,8 @@ run "startup_script" {
       "ACME_HOSTS=miiror.example",
       "ACME_DIRECTORY_URL=https://acme-v02.api.letsencrypt.org/directory",
       "ACME_CACHE_DIR=/var/lib/miiror/acme",
+      "GEO_DIR=/opt/miiror/datasets/geo",
+      "REVERSE_DNS=on",
     ])
     error_message = "edge.env must hold exactly the variables the edge reads, with the paths and ports the unit allows."
   }
