@@ -26,6 +26,10 @@ systemctl restart systemd-journald.service
 # authoritative DNS server on, and every name in the zone answers with them.
 # The edge can't learn them from its sockets: GCP hands the VM a private IPv4
 # address and translates. DNS_NS must match the nameserver_records output.
+# DNS_CAA adds pki.goog to the default, letsencrypt.org: Google gets the
+# certificates for the timing names from either. TIMING_HOSTS is those names:
+# the edge's DNS points each at Cloud Run and the page's policy allows them.
+# It is empty until timing_names is set.
 cat > /etc/miiror/edge.env <<'MIIROR_EOF'
 LISTEN_ADDR=:443
 REDIRECT_ADDR=:80
@@ -42,6 +46,8 @@ DNS_ZONE=${domain}
 DNS_NS=ns1.${domain},ns2.${domain}
 DNS_A=${ipv4}
 DNS_AAAA=${ipv6}
+DNS_CAA=letsencrypt.org,pki.goog
+TIMING_HOSTS=${timing_hosts}
 ASN_FILE=/opt/miiror/datasets/ip2asn-combined.tsv.gz
 MIIROR_EOF
 chown root:miiror /etc/miiror/edge.env

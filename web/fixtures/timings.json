@@ -1,0 +1,107 @@
+{
+  "source": "modelled",
+  "note": "Not recordings. The timing servers did not exist when this was written, so each time is worked out: great-circle distance / 100 km per ms x 1.7 for the route, plus 5 ms for the last mile. Replace each entry with the output of scripts/record-timings.ts run in that city. network is the circle a location database would give: city level for Dallas, country or continent level for the next 3, none for Sydney.",
+  "cities": [
+    {
+      "city": "Dallas",
+      "lat": 32.78,
+      "lon": -96.8,
+      "network": {
+        "lat": 32.78,
+        "lon": -96.8,
+        "km": 20
+      },
+      "ms": {
+        "us-west1": 47.9,
+        "us-central1": 21.1,
+        "us-east4": 36.8,
+        "europe-west1": 140,
+        "europe-north1": 148.8,
+        "asia-northeast1": 181.8,
+        "asia-southeast1": 271.1,
+        "southamerica-east1": 144.5,
+        "australia-southeast1": 239.9
+      }
+    },
+    {
+      "city": "London",
+      "lat": 51.51,
+      "lon": -0.13,
+      "network": {
+        "lat": 50,
+        "lon": 10,
+        "km": 1500
+      },
+      "ms": {
+        "us-west1": 138.2,
+        "us-central1": 122.2,
+        "us-east4": 105.6,
+        "europe-west1": 10.1,
+        "europe-north1": 38.2,
+        "asia-northeast1": 167.5,
+        "asia-southeast1": 189.3,
+        "southamerica-east1": 166.5,
+        "australia-southeast1": 293.9
+      }
+    },
+    {
+      "city": "Tokyo",
+      "lat": 35.68,
+      "lon": 139.77,
+      "network": {
+        "lat": 36,
+        "lon": 138,
+        "km": 1000
+      },
+      "ms": {
+        "us-west1": 139,
+        "us-central1": 170.8,
+        "us-east4": 189.8,
+        "europe-west1": 166.6,
+        "europe-north1": 135.9,
+        "asia-northeast1": 5.1,
+        "asia-southeast1": 95.6,
+        "southamerica-east1": 319.9,
+        "australia-southeast1": 138
+      }
+    },
+    {
+      "city": "São Paulo",
+      "lat": -23.55,
+      "lon": -46.63,
+      "network": {
+        "lat": -10,
+        "lon": -55,
+        "km": 2000
+      },
+      "ms": {
+        "us-west1": 187.6,
+        "us-central1": 154.8,
+        "us-east4": 135.3,
+        "europe-west1": 168.3,
+        "europe-north1": 199.4,
+        "asia-northeast1": 320.1,
+        "asia-southeast1": 276.6,
+        "southamerica-east1": 5.3,
+        "australia-southeast1": 232.1
+      }
+    },
+    {
+      "city": "Sydney",
+      "lat": -33.87,
+      "lon": 151.21,
+      "network": null,
+      "ms": {
+        "us-west1": 216.6,
+        "us-central1": 246.3,
+        "us-east4": 271.5,
+        "europe-west1": 290.5,
+        "europe-north1": 261.2,
+        "asia-northeast1": 138.1,
+        "asia-southeast1": 112.4,
+        "southamerica-east1": 232,
+        "australia-southeast1": 5
+      }
+    }
+  ]
+}

@@ -92,6 +92,12 @@ variable "timing_zones" {
   }
 }
 
+variable "timing_names" {
+  description = "Put the t-<region>.<domain> names on the timing servers and tell the edge about them. Leave false until the domain is verified for the account that runs tofu (see \"Timing servers\" in README.md): Cloud Run refuses to map a domain it can't see you own."
+  type        = bool
+  default     = false
+}
+
 variable "log_ttl_hours" {
   description = "How long the edge keeps request logs (LOG_TTL_HOURS, and logTtlHours in the readout contract). The VM's journal is capped to the same number."
   type        = number

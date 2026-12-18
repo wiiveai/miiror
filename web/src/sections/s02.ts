@@ -1,5 +1,6 @@
 import { $, $$, esc, reducedMotion } from '../dom';
 import type { Readout } from '../readout/types.gen';
+import { regionStep } from '../timing/step';
 import type { Ctx, Section } from './ctx';
 
 const km = (n: number): string => String(n >= 10 ? Math.round(n) : Math.round(n * 10) / 10);
@@ -74,6 +75,8 @@ export function s02({ signals: S, readout, hud, particles, recorder }: Ctx): Sec
     enter() {
       hud.read('clock against network');
       if (radius != null) { best = radius; stepNet.classList.add('on'); narrow(1, `± ${km(radius)} km`); hud.read('network location'); }
+      const network = geo?.lat != null && geo.lon != null && radius != null ? { lat: geo.lat, lon: geo.lon, km: radius } : null;
+      void regionStep({ network, best: () => best, narrowTo: (r) => { best = r; narrow(2, `± ${km(r)} km`); }, hud });
       if (rtt == null || dist == null) return;
       setTimeout(() => {
         stepTime.classList.add('on'); hud.read('round-trip time');

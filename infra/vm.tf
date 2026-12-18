@@ -56,6 +56,7 @@ resource "google_compute_instance" "edge" {
       ipv6               = google_compute_address.ipv6.address
       log_ttl_hours      = var.log_ttl_hours
       acme_directory_url = var.acme_directory_url
+      timing_hosts       = join(",", local.timing_hosts)
       unit_file          = file("${path.module}/files/miiror-edge.service")
       deploy_script      = file("${path.module}/files/miiror-deploy.sh")
       log_ttl_script     = file("${path.module}/files/miiror-log-ttl.sh")

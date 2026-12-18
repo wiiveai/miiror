@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { REGIONS, timingUrl } from '../src/timing/regions';
 
 // The client talks to miiror.com and its own subdomains and to nobody else.
 // `pnpm build` runs this file first, so a foreign host fails the build.
@@ -38,10 +39,22 @@ describe('hosts', () => {
     expect(refs.filter((r) => !/^(\/(?!\/)|data:)/.test(r))).toEqual([]);
   });
 
-  it('makes its one request in one place, to a same-origin path', () => {
-    const callers = sources.filter(([, text]) => /\bfetch\s*\(/.test(text)).map(([file]) => file);
-    expect(callers).toEqual(['src/readout/fetch.ts']);
+  it('makes its requests in 2 places: the readout, and the empty timing requests', () => {
+    const callers = sources.filter(([, text]) => /\bfetch\s*\(/.test(text)).map(([file]) => file).sort();
+    expect(callers).toEqual(['src/readout/fetch.ts', 'src/timing/probe.ts']);
     expect(sources.find(([file]) => file === 'src/readout/fetch.ts')?.[1]).toMatch(/fetch\('\/api\/readout'/);
+  });
+
+  it('times only t-<region>.miiror.com/t, with no query, no body and no cookie', () => {
+    const urls = REGIONS.map((r) => timingUrl(r, 'miiror.com'));
+    expect(urls).toHaveLength(9);
+    for (const u of urls) expect(u).toMatch(/^https:\/\/t-[a-z]+-[a-z]+[0-9]\.miiror\.com\/t$/);
+    for (const r of REGIONS) expect(timingUrl(r, 'localhost')).toBe(`/t/${r.id}`);
+    const probe = sources.find(([file]) => file === 'src/timing/probe.ts')![1];
+    expect(probe.match(/\bfetch\s*\(/g)).toHaveLength(1);
+    expect(probe).toMatch(/credentials: 'omit'/);
+    expect(probe).toMatch(/referrerPolicy: 'no-referrer'/);
+    expect(probe).not.toMatch(/method:|body:|headers:|\?/);
   });
 
   it('has no other way to send anything', () => {

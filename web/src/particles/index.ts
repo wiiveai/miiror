@@ -69,7 +69,7 @@ export function createParticles(cv: HTMLCanvasElement, onRing: (diameterPx: numb
     const narrow = W < 900;
     yaw += (((mx < 0 ? W / 2 : mx) - cx) / W * 1.1 - yaw) * .05; pitch += (((my < 0 ? H / 2 : my) - cy) / H * .5 - pitch) * .05;
     const cyw = Math.cos(yaw), syw = Math.sin(yaw);
-    zoom += (zoomT - zoom) * .04; ringR += (ringT - ringR) * .05;
+    if (RM) { zoom = zoomT; ringR = ringT; } else { zoom += (zoomT - zoom) * .04; ringR += (ringT - ringR) * .05; }
     const fillN = has && sh ? Math.floor(N * m.fill * (mode === 'figure' ? reveal : 1)) : 0;
     const R2 = 120 * 120, kind = m.kind;
     for (let i = 0; i < N; i++) {
