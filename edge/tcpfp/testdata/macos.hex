@@ -1,0 +1,5 @@
+# macOS 14 SYN over IPv4, 9 hops away: TTL 55 of 64, window 65535, MSS 1460, scale 6,
+# options mss,nop,ws,nop,nop,ts,sok,eol. p0f: *:64:0:*:65535,*:mss,nop,ws,nop,nop,ts,sok,eol+1:df,id+:0.
+# Built from the published signature, with documentation addresses. Not a capture from a
+# device: none was reachable from the build sandbox. Replace it with a real capture when one is to hand.
+450000400000400037064560cb00714dc000020aee5e01bb2a9d44e100000000b002fffffb7a0000020405b4010303060101080a6d82700e0000000004020000

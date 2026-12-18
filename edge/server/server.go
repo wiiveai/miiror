@@ -17,6 +17,8 @@ import (
 	"github.com/wiiveai/miiror/edge/peek"
 	"github.com/wiiveai/miiror/edge/readout"
 	"github.com/wiiveai/miiror/edge/reqlog"
+	"github.com/wiiveai/miiror/edge/tcpfp"
+	"github.com/wiiveai/miiror/edge/trace"
 )
 
 // csp is the policy for every response. The client is one script, one
@@ -33,10 +35,12 @@ const csp = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'u
 // line for each connection.
 func Handler(c Config, lg *reqlog.Log) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("/api/readout", readout.Handler{LogTTLHours: c.LogTTLHours, Counts: c.Store})
+	mux.Handle("/api/readout", readout.Handler{LogTTLHours: c.LogTTLHours, DNSToken: c.dnsToken(), TCP: c.TCP, Counts: c.Store})
+	mux.Handle("/api/trace", trace.New(nil)) // nil: owner and city wait for edge/geo
 	c.Store.Register(mux)
 	mux.Handle("/api/", http.NotFoundHandler())
 	mux.Handle("/", static(c.StaticDir))
+	policy, next := c.dnsHandler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if info := peek.FromContext(r.Context()); info != nil && lg != nil && info.FirstUse() {
 			addr, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -49,8 +53,8 @@ func Handler(c Config, lg *reqlog.Log) http.Handler {
 		h.Set("Strict-Transport-Security", "max-age=63072000")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Content-Security-Policy", csp)
-		mux.ServeHTTP(w, r)
+		h.Set("Content-Security-Policy", policy)
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -157,6 +161,18 @@ func Run(ctx context.Context, c Config) error {
 		return err
 	}
 
+	// The SYN capture needs CAP_NET_RAW. Without it the edge serves all the
+	// same and the readout has no tcp.
+	sniff, serr := tcpfp.Start(ln.Addr())
+	if serr != nil {
+		log.Printf("tcp readout off: %v", serr)
+	}
+	defer sniff.Close()
+	c.TCP = sniff
+
+	if err := c.startDNS(ctx, gate); err != nil {
+		return err
+	}
 	https := HTTPS(Handler(c, lg))
 	var redirect *http.Server
 	if gate != nil {
@@ -167,7 +183,7 @@ func Run(ctx context.Context, c Config) error {
 	}
 
 	errc := make(chan error, 2)
-	go func() { errc <- https.Serve(Listen(ln, tlsCfg)) }()
+	go func() { errc <- https.Serve(Listen(sniff.Listener(ln), tlsCfg)) }()
 	go func() { errc <- redirect.Serve(plain) }()
 	log.Printf("edge listening on %s (https) and %s (redirect), log TTL %dh", c.Addr, c.RedirectAddr, c.LogTTLHours)
 

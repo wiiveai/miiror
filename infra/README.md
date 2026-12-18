@@ -69,7 +69,7 @@ The workflow skips itself until the repository variables in step 5 below are set
 
 ### What the edge is given
 
-`/etc/miiror/edge.env` holds the names `edge/server/config.go` reads, and no others. A test fails if the two drift.
+`/etc/miiror/edge.env` holds the names `edge/server/config.go` and `edge/server/dns.go` read, and no others. A test fails if the two drift.
 
 | Variable | Value |
 |---|---|
@@ -80,13 +80,25 @@ The workflow skips itself until the repository variables in step 5 below are set
 | `LOG_TTL_HOURS` | the `log_ttl_hours` variable |
 | `ACME_HOSTS` | the `domain` variable |
 | `ACME_DIRECTORY_URL` | the `acme_directory_url` variable. Let's Encrypt production by default |
-| `ACME_CACHE_DIR` | `/var/lib/miiror/acme` |
+| `ACME_CACHE_DIR` | `/var/lib/miiror/acme`. The `*.d.<domain>` certificate and its account key go here too |
 | `COUNTS_FILE` | `/var/lib/miiror/counts.json` |
 | `RARITY_SALT_DAYS` | `30` |
+| `DNS_ADDR` | `:53`, UDP and TCP |
+| `DNS_ZONE` | the `domain` variable |
+| `DNS_NS` | `ns1.<domain>,ns2.<domain>`, the same 2 names as the `nameserver_records` output |
+| `DNS_A` | the `ipv4` output. Setting it turns the DNS server on |
+| `DNS_AAAA` | the `ipv6` output |
+| `ASN_FILE` | `/opt/miiror/datasets/ip2asn-combined.tsv.gz`, copied from `datasets/` in the bucket by `miiror-deploy` |
 
 `STATS_TOKEN`, the bearer token for `GET /api/stats`, is not in `edge.env`. The startup script makes it on the VM, once, in `/etc/miiror/stats.env` (root and `miiror` can read it), and the unit loads that file too. It is never in the repo, the OpenTofu state or the instance metadata. Read it with `sudo cat /etc/miiror/stats.env`. To replace it: delete the file, run `sudo google_metadata_script_runner startup`, then `sudo systemctl restart miiror-edge`.
 
 `TLS_CERT_FILE` and `TLS_KEY_FILE` are not set: they are for local runs and turn ACME off. `ACME_EMAIL` is optional and not set.
+
+`DNS_A` and `DNS_AAAA` come from the 2 reserved addresses, so the zone answers with the same addresses the registrar's glue records hold. The edge can't read them off its own sockets: GCP gives the VM a private IPv4 address and translates.
+
+`DNS_CAA` is not set, so the zone's CAA record allows `letsencrypt.org` and no other CA. That covers Let's Encrypt production and staging. If `acme_directory_url` ever names another CA, add `DNS_CAA` with that CA's domain to the startup script in the same change, or the CA will refuse to issue.
+
+No job writes `ip2asn-combined.tsv.gz` to the bucket yet. Until one does, the edge logs once that the file is missing and `GET /api/dns/<token>` returns the resolver's masked address with no provider name. The page hides the line in that case.
 
 The unit has `ProtectSystem=strict`, so the edge can write 2 folders and nothing else. systemd makes both, owned by `miiror`, mode 0700:
 
@@ -97,7 +109,9 @@ The unit has `ProtectSystem=strict`, so the edge can write 2 folders and nothing
 
 ### What the edge doesn't do yet
 
-The edge in `edge/` listens on 443 and 80. It doesn't answer DNS on 53 or run a traceroute yet. The firewall rules for 53 and ICMP and the `CAP_NET_RAW` capability are here so those can ship without an infra change. Until the edge answers on 53, leave the domain's DNS where it is and skip step 7: see step 8.
+The edge in `edge/` listens on 443, 80 and, because `DNS_A` is set, 53, and reads each visitor's SYN from a packet socket. It runs the traceroute for `GET /api/trace` with the ICMP firewall rules and the `CAP_NET_RAW` capability above, and needs nothing else for it: no setting, no port, no folder. `CAP_NET_RAW` covers both the packet socket and the traceroute.
+
+Port 53 needs nothing new on the VM: `CAP_NET_BIND_SERVICE` covers it, the firewall already lets 53/udp and 53/tcp in, and the DNS server writes only to `/var/lib/miiror/acme`.
 
 ## Manual steps
 
@@ -169,11 +183,17 @@ At the registrar for `miiror.com`, register these 2 nameserver (glue) records, t
 
 Both names point at the same VM. A registrar wants 2 names. There is 1 server, so DNS for the domain is down whenever the VM is.
 
-Do this only once the edge answers on port 53. Today's edge doesn't. If you point the registrar at the VM before it does, the domain stops resolving. Check first:
+Set no other record at the registrar: no DS record (the zone is not signed) and no third nameserver.
+
+Do this only once the edge answers on port 53, which is after the first deploy (step 8). If you point the registrar at the VM before it does, the domain stops resolving. Check first, on both addresses and both transports:
 
 ```sh
 dig @<ipv4 output> miiror.com NS +norecurse
+dig @<ipv4 output> miiror.com SOA +norecurse +tcp
+dig @<ipv6 output> ns1.miiror.com AAAA +norecurse
 ```
+
+Each must come back with `status: NOERROR` and the `aa` flag. The certificate for `*.d.miiror.com` is ordered over DNS, so it only arrives after the registrar change has spread. The edge retries by itself, starting 5 minutes apart and backing off to 6 hours. Restart `miiror-edge` to try at once.
 
 Until then, at whoever hosts the domain's DNS now, add an A record for `miiror.com` with the `ipv4` output and an AAAA record with the `ipv6` output. The edge can't get a certificate until the name reaches the VM.
 
@@ -222,7 +242,7 @@ tofu fmt -check -recursive
 tofu init -backend=false
 tofu validate
 tofu test
-bash tests/static_checks.sh   # no load balancer or CDN, no IAM grant beyond the 7 listed, no logs, no key
+bash tests/static_checks.sh   # no load balancer or CDN, no IAM grant beyond the 7 listed, no logs, no key, the unit keeps what the SYN capture needs
 bash tests/deploy_test.sh     # miiror-deploy: hashes, health check, rollback
 bash tests/log_ttl_test.sh    # miiror-log-ttl: prunes while the edge is down
 shellcheck files/*.sh tests/*.sh
