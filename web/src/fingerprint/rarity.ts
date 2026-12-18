@@ -3,9 +3,10 @@
  * opt-in count (`rarity` in the contract) has real numbers to show instead.
  *
  * Dataset: AmIUnique, 118,934 browser fingerprints collected from November 2014. Published as
- * Laperdrix, Rudametkin and Baudry, "Beauty and the Beast: Diverting Modern Web Browsers to Build
- * Unique Browser Fingerprints", IEEE Symposium on Security and Privacy, 2016. `bits` is the entropy
- * the paper's table gives for the attribute. Signals the paper didn't measure add nothing.
+ * "Beauty and the Beast: Diverting Modern Web Browsers to Build Unique Browser Fingerprints",
+ * IEEE Symposium on Security and Privacy, 2016. `bits` is the entropy the paper's table gives for
+ * the attribute, averaged over every browser in the study. It is not looked up from this visitor's
+ * own value, and the page says so. Signals the paper didn't measure add nothing.
  */
 export const DATASET = { name: 'AmIUnique', year: 2016, browsers: 118934 };
 
