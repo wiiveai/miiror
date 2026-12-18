@@ -102,7 +102,7 @@ export function mountMeta(drop: HTMLElement): MetaReader {
     wrap.append(table);
     const nodes: HTMLElement[] = [head, wrap];
     if (r.businesses.length > SHOWN) {
-      const more = el('button', 'btn ghost', `Show all ${num(r.businesses.length)}`);
+      const more = el('button', 'btn ghost', `Show ${r.total > r.businesses.length ? 'the top' : 'all'} ${num(r.businesses.length)}`);
       more.type = 'button';
       more.addEventListener('click', () => { fill(r.businesses.length); more.remove(); });
       nodes.push(more);

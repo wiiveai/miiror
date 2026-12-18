@@ -124,3 +124,103 @@ test('the list fits a phone, and the wipe button clears it', async ({ page }) =>
   await page.locator('#wipe').click();
   await expect(page.locator('.metalist')).toHaveCount(0);
 });
+
+test('the 0-request check would catch a request made from a worker', async ({ page }) => {
+  // The control for the tests above: if this listener were blind to workers, they would prove nothing.
+  await open(page);
+  const seen = requests(page);
+  await page.evaluate(() => { new Worker(URL.createObjectURL(new Blob([`fetch('${location.origin}/api/readout?from=worker')`], { type: 'text/javascript' }))); });
+  await expect.poll(() => seen).toContain('GET http://localhost:4173/api/readout?from=worker');
+});
+
+test('markup in the export and in the file name is shown as text', async ({ page }) => {
+  const errors = await open(page);
+  await page.evaluate(() => { (window as unknown as { pwned: number }).pwned = 0; });
+  const evil = '<img src=x onerror="window.pwned=1"><script>window.pwned=2</script><b>bold</b>';
+  const json = JSON.stringify({ off_facebook_activity_v2: [{ name: evil, events: [{ id: 1, type: 'PAGE_VIEW', timestamp: 1700000000 }] }] });
+  await drop(page, '<img src=x onerror="window.pwned=3">.json', Buffer.from(json));
+  await expect(page.locator('.metalist tbody td').first()).toHaveText(evil);
+  expect(await page.locator('#metaout :is(img, script, b)').count()).toBe(0);
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => (window as unknown as { pwned: number }).pwned)).toBe(0);
+  expect(errors).toEqual([]);
+});
+
+test('a file naming thousands of businesses shows a capped list, and long names stay inside a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const list = Array.from({ length: 1200 }, (_, i) => ({ name: i ? `shop-${i}` : 'W'.repeat(4000), events: Array.from({ length: i ? 1 : 3 }, () => ({ timestamp: 1700000000 + i })) }));
+  await page.locator('#metafile').setInputFiles({ name: `${'long-name-'.repeat(30)}.json`, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ off_facebook_activity_v2: list })) });
+  await expect(page.locator('.metasum')).toContainText('1,200 businesses sent Meta 1,202 events about you');
+  await expect(page.locator('.metalist tbody tr')).toHaveCount(25);
+  await expect(page.locator('.metalist tbody td').first()).toHaveText(`${'W'.repeat(120)}…`);
+  await page.getByRole('button', { name: 'Show the top 1,000' }).click();
+  await expect(page.locator('.metalist tbody tr')).toHaveCount(1000);
+  await expect(page.locator('#metaout')).toContainText('The list stops at the 1,000 with the most events. The totals above count all 1,200.');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+});
+
+test('a read that never ends is stopped after 30 seconds, and the next file still reads', async ({ page }) => {
+  await page.clock.install();
+  const errors = await open(page);
+  // A worker that never answers, the way one stuck on a hostile file wouldn't.
+  await page.evaluate(() => {
+    const w = window as unknown as { realPost: Worker['postMessage'] };
+    w.realPost = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = () => {};
+  });
+  await drop(page, 'facebook-export.zip', zip);
+  await expect(page.locator('.metabox')).toHaveAttribute('data-state', 'reading');
+  await page.clock.fastForward(29_000);
+  await expect(page.locator('.metafail')).toHaveCount(0);
+  await page.clock.fastForward(2_000);
+  await expect(page.locator('.metafail')).toContainText('That file took over 30 seconds to read, so we stopped.');
+  await expect(page.locator('.metafail')).toContainText(NAME);
+  // The stuck worker was ended, not left running.
+  await expect(page.locator('.metabox')).not.toHaveAttribute('data-ready', '1');
+
+  await page.evaluate(() => { Worker.prototype.postMessage = (window as unknown as { realPost: Worker['postMessage'] }).realPost; });
+  await drop(page, 'facebook-export.zip', zip);
+  await expectList(page);
+  await page.clock.fastForward(60_000);
+  await expect(page.locator('.metafail')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+// The policy the edge sends with every response, read out of the Go source so this test moves with it.
+const server = readFileSync(fileURLToPath(new URL('../../edge/server/server.go', import.meta.url)), 'utf8');
+const csp = [...server.match(/const csp = ([^\n]+\n[^\n]+)/)![1].matchAll(/"([^"]*)"/g)].map((m) => m[1]).join('');
+
+for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test(`reads a zip under the edge's policy, with reduced motion and no WebGL, at ${vp.width} x ${vp.height}`, async ({ page }) => {
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("frame-ancestors 'none'");
+    await page.setViewportSize(vp);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(() => {
+      const real = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+        return /webgl/i.test(type) ? null : (real as (...a: unknown[]) => unknown).call(this, type, ...rest);
+      } as typeof real;
+    });
+    // Every response, the worker's script included, carries the edge's header.
+    await page.route('**/*', async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, headers: { ...response.headers(), 'content-security-policy': csp } });
+    });
+    const errors = await open(page);
+    expect(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches && !document.createElement('canvas').getContext('webgl'))).toBe(true);
+    // The policy is in force: it has no 'unsafe-eval', so this throws.
+    expect(await page.evaluate(() => { try { new Function('1'); return 'ran'; } catch { return 'blocked'; } })).toBe('blocked');
+    const seen = requests(page);
+    await drop(page, 'facebook-export.zip', zip);
+    await expectList(page);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    const box = (await page.locator('.metabox').boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(vp.width);
+    expect(seen, 'requests while the file was read').toEqual([]);
+    // Answering the document from the test cuts the dev server's own reload socket. That is the harness, not the page.
+    expect(errors.filter((e) => !/webgl|websocket|vite/i.test(e))).toEqual([]);
+  });
+}
