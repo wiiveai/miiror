@@ -82,7 +82,13 @@ resource "google_service_account_iam_member" "deploy_uses_edge" {
   member             = google_service_account.deploy.member
 }
 
-# gcloud compute ssh reads the project's metadata before it connects.
+# gcloud compute ssh reads the project's metadata before it connects, and a
+# grant on the VM can't carry a project permission, so this one is on the
+# project. The rest of what it calls is covered above: compute.instances.get
+# comes with osAdminLogin on the VM, the zone is passed with --zone so no
+# compute.zones.get, and the VM has enable-oslogin set, so the key goes to the
+# deploy account's own OS Login profile and no compute.instances.setMetadata
+# or compute.projects.setCommonInstanceMetadata is asked for.
 resource "google_project_iam_custom_role" "deploy_lookup" {
   role_id     = "miirorDeployLookup"
   title       = "miiror deploy lookup"

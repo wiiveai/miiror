@@ -226,7 +226,13 @@ test('the workflow uploads to the folder the VM copies GEO_DIR from, and only th
   assert.ok(upload, 'an upload job');
   assert.doesNotMatch(build, /id-token/);
   assert.match(upload, /id-token: write/);
-  assert.doesNotMatch(upload, /pnpm|node |checkout/);
+  // It runs none of the repo's packages. The one file it takes from the repo is the upload script.
+  assert.doesNotMatch(upload, /pnpm|node /);
+  assert.equal([...upload.matchAll(/actions\/checkout@/g)].length, 1);
+  assert.match(upload, /sparse-checkout: tools\/gcs-put\.sh\n\s+sparse-checkout-cone-mode: false/);
+  // The datasets account can't read objects, so nothing here may read the destination first.
+  assert.doesNotMatch(yml.split('\n').filter(l => !/^\s*#/.test(l)).join('\n'), /gcloud storage|gsutil/);
+  assert.match(upload, /tools\/gcs-put\.sh" --replace "\$f" "gs:\/\/\$BUCKET\/datasets\/geo\/\$f"/);
   assert.match(upload, /sha256sum --check/);
 });
 

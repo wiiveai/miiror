@@ -50,13 +50,21 @@ jobs:
     if: vars.GCP_DATASETS_WORKLOAD_IDENTITY_PROVIDER != '' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Only this job can ask for a Google token, and it runs no code from the repo or its packages:
-    # the runner's own gcloud, jq and sha256sum. The token can write datasets/geo/ and nothing else.
+    # Only this job can ask for a Google token. It runs none of the repo's packages, and one file from
+    # the repo: tools/gcs-put.sh, the upload script. The rest is the runner's own gcloud, curl, jq and
+    # sha256sum. The token can write datasets/geo/ and nothing else.
     permissions:
       id-token: write
     env:
       BUCKET: ${{ vars.GCP_BUCKET }}
     steps:
+      # The upload script and nothing else from the repo.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/gcs-put.sh
+          sparse-checkout-cone-mode: false
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: geo
@@ -91,10 +99,16 @@ jobs:
       # miiror-deploy copies datasets/ to /opt/miiror/datasets on the VM, and the edge reads
       # GEO_DIR=/opt/miiror/datasets/geo. _meta.json goes last: until it lands, a deploy that copies
       # a half-uploaded folder gets files that don't match the old hashes, and the edge leaves them out.
+      #
+      # The datasets account can create and delete objects under datasets/geo/ and can't read them.
+      # "gcloud storage cp" reads the destination before it writes, so it is refused. tools/gcs-put.sh
+      # --replace deletes the old object (a 404 is fine) and creates the new one, with no read. A file
+      # is absent between the two requests: a deploy in that gap finds it missing, and the edge leaves
+      # its fields out until the next deploy.
       - name: Upload to datasets/geo/
         working-directory: geo
         run: |
           for f in dbip-city-lite.mmdb dbip-asn-lite.mmdb tor.txt proxy.txt datacenter.txt _meta.json; do
             test -s "$f"
-            gcloud storage cp "$f" "gs://$BUCKET/datasets/geo/$f"
+            bash "$GITHUB_WORKSPACE/tools/gcs-put.sh" --replace "$f" "gs://$BUCKET/datasets/geo/$f"
           done

@@ -51,7 +51,7 @@ A release id is `<commit sha>-<run id>-<run attempt>`. Every attempt gets its ow
 
 1. It builds `edge` (static, linux/amd64) and `web`.
 2. It gets a short-lived Google token through Workload Identity Federation. Only `.github/workflows/deploy.yml` of `wiiveai/miiror`, as it stands on `main`, can get one. There is no service account key.
-3. It takes the SHA-256 of both files and uploads them to `releases/<release id>/`. The deploy account can create objects there and nowhere else.
+3. It takes the SHA-256 of both files and uploads them to `releases/<release id>/` with `tools/gcs-put.sh`. The deploy account can create objects there and nowhere else, and can't read them. `gcloud storage cp` reads the destination before it writes and is refused with a 403, so the workflows never use it to upload: `gcs-put.sh` sends one create request to the Cloud Storage JSON API.
 4. It runs `sudo miiror-deploy <release id> <edge sha256> <web sha256>` on the VM over SSH through IAP.
 
 On the VM, `miiror-deploy`:

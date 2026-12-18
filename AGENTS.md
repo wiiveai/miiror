@@ -12,6 +12,7 @@ miiror.com is a one-page site that shows a visitor what a website learns about t
 | `edge` | the Go service on the VM: ends TLS itself, answers `/api/readout`, runs the authoritative DNS and traceroute |
 | `jobs` | batch jobs that refresh the location database and the tracker snapshot |
 | `infra` | OpenTofu for the GCP project |
+| `tools` | `gcs-put.sh`, the one upload script the workflows run with a Google token |
 
 ## Guardrails
 

@@ -57,11 +57,11 @@ Left out means the field is not sent. A flag is never turned into `false` becaus
 
 ## Getting the files to the VM
 
-The workflow (`.github/workflows/geo-refresh.yml`) runs every week. Its first job downloads, checks and keeps the folder as an artifact named `geo` for 45 days. Its second job, `upload`, copies the files to `datasets/geo/` in the bucket. That job runs no code from this repo. It gets a Google token for the `miiror-datasets` account, which can write `datasets/geo/` and nothing else (see `infra/datasets.tf`). It is skipped until `infra` is applied and the `GCP_DATASETS_WORKLOAD_IDENTITY_PROVIDER` and `GCP_DATASETS_SERVICE_ACCOUNT` repository variables are set.
+The workflow (`.github/workflows/geo-refresh.yml`) runs every week. Its first job downloads, checks and keeps the folder as an artifact named `geo` for 45 days. Its second job, `upload`, copies the files to `datasets/geo/` in the bucket. That job runs none of this repo's packages, and one file from it: `tools/gcs-put.sh`. It gets a Google token for the `miiror-datasets` account, which can write `datasets/geo/` and nothing else (see `infra/datasets.tf`). That account can't read an object, and `gcloud storage cp` reads the destination before it writes, so the job uploads with `tools/gcs-put.sh --replace`: one delete (a 404 is fine) and one create per file, straight to the Cloud Storage JSON API. It is skipped until `infra` is applied and the `GCP_DATASETS_WORKLOAD_IDENTITY_PROVIDER` and `GCP_DATASETS_SERVICE_ACCOUNT` repository variables are set.
 
 `miiror-deploy` copies `datasets/` to `/opt/miiror/datasets` and restarts the edge, which reads `GEO_DIR=/opt/miiror/datasets/geo` at start. So new files reach visitors with the next deploy: run the `deploy` workflow after a refresh. Without a deploy, the Tor flag goes quiet 8 days after the last one.
 
-By hand, the same upload is:
+By hand, from an account that can also read and list the bucket, the same upload is:
 
 ```sh
 gcloud storage rsync --recursive --delete-unmatched-destination-objects data/geo gs://<project id>-assets/datasets/geo
