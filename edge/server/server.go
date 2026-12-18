@@ -23,8 +23,9 @@ import (
 )
 
 // csp is the policy for every response. The client is one script, one
-// stylesheet and the fonts, all from this origin, and it calls nothing but
-// /api/readout. On top of 'self' it needs: data: images (the noise texture
+// stylesheet and the fonts, all from this origin, and it calls /api/readout,
+// /api/trace, /api/dns/<token> and /api/count/<event> here, plus the one-time
+// name that dnsHandler adds when the DNS server is on. On top of 'self' it needs: data: images (the noise texture
 // is an inline SVG in the stylesheet, the favicon is a data: URL), blob:
 // images (the share card leaves the canvas through toBlob) and style
 // attributes in the markup. WebGL needs no directive. No other host is
@@ -42,6 +43,7 @@ func Handler(c Config, lg *reqlog.Log) http.Handler {
 	mux.Handle("/api/trace", trace.New(c.Geo.Locate))
 	c.Store.Register(mux)
 	mux.Handle("/api/", http.NotFoundHandler())
+	mux.Handle(trackersPrefix, trackers(c.TrackersDir))
 	mux.Handle("/", static(c.StaticDir))
 	policy, next := c.dnsHandler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

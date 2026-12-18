@@ -38,6 +38,7 @@ web_sha256="${3:-}"
 root="${MIIROR_ROOT:-/opt/miiror}"
 acme_dir="${MIIROR_ACME_DIR:-/var/lib/miiror/acme}"
 health_tries="${MIIROR_HEALTH_TRIES:-30}"
+trackers_sync="${MIIROR_TRACKERS_SYNC:-/usr/local/bin/miiror-trackers-sync}"
 
 unit=miiror-edge.service
 dest="$root/releases/$release"
@@ -71,7 +72,7 @@ if ! printf '%s  %s\n' "$edge_sha256" "$tmp/edge" "$web_sha256" "$tmp/web.tar.gz
 fi
 
 rm -rf "$dest"
-mkdir -p "$dest/web/fonts" "$root/datasets"
+mkdir -p "$dest/web/fonts" "$root/datasets/geo"
 install -m 0755 "$tmp/edge" "$dest/edge"
 tar -xzf "$tmp/web.tar.gz" -C "$dest/web" --no-same-owner --no-same-permissions
 
@@ -79,8 +80,19 @@ tar -xzf "$tmp/web.tar.gz" -C "$dest/web" --no-same-owner --no-same-permissions
 # is not an error: the page falls back to system fonts.
 gcloud storage rsync --recursive --delete-unmatched-destination-objects "$src/fonts" "$dest/web/fonts" ||
   echo "miiror-deploy: no fonts copied from $src/fonts" >&2
-gcloud storage rsync --recursive --delete-unmatched-destination-objects "$src/datasets" "$root/datasets" ||
-  echo "miiror-deploy: no datasets copied from $src/datasets" >&2
+gcloud storage rsync --recursive --delete-unmatched-destination-objects "$src/datasets/geo" "$root/datasets/geo" ||
+  echo "miiror-deploy: no geo files copied from $src/datasets/geo" >&2
+
+# The tracker snapshot, datasets/trackers, which the edge serves from
+# TRACKERS_DIR. It is not copied in place: miiror-trackers-sync copies it to
+# one side, checks every file against the snapshot's own list of hashes, and
+# swaps it in only when all of it is there. The same script runs once a day
+# between deploys. A snapshot that fails the check does not stop the deploy:
+# the one already on the VM stays.
+if [[ -x "$trackers_sync" ]]; then
+  "$trackers_sync" --in-deploy ||
+    echo "miiror-deploy: no tracker snapshot copied from $src/datasets/trackers" >&2
+fi
 
 chmod -R a+rX,go-w "$dest" "$root/datasets"
 

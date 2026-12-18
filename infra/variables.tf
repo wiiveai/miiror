@@ -60,6 +60,17 @@ variable "deploy_workflow" {
   }
 }
 
+variable "trackers_workflow" {
+  description = "Path of the one workflow file in that repo that may upload the tracker snapshot."
+  type        = string
+  default     = ".github/workflows/trackers.yml"
+
+  validation {
+    condition     = can(regex("^\\.github/workflows/[A-Za-z0-9_.-]+\\.ya?ml$", var.trackers_workflow))
+    error_message = "trackers_workflow must be a file under .github/workflows/."
+  }
+}
+
 variable "geo_refresh_workflow" {
   description = "Path of the one workflow file in that repo that may upload the geo datasets."
   type        = string

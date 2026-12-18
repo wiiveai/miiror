@@ -62,6 +62,7 @@ jobs:
           shellcheck files/*.sh tests/*.sh
           bash -n files/miiror-deploy.sh
           bash -n files/miiror-log-ttl.sh
+          bash -n files/miiror-trackers-sync.sh
 
       # Both run against stubs in a temp folder: no network, no root, no GCP.
       - name: miiror-deploy verifies, health-checks and rolls back
@@ -75,3 +76,5 @@ jobs:
         run: |
           command -v nginx >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q nginx; }
           bash tests/timing_nginx_test.sh
+      - name: miiror-trackers-sync copies the tracker snapshot and nothing else
+        run: bash tests/trackers_sync_test.sh

@@ -172,6 +172,22 @@ run "bucket_and_identity" {
     error_message = "The deploy account must be limited to releases/."
   }
 
+  # The trackers workflow replaces the snapshot and touches nothing else.
+  assert {
+    condition     = google_storage_bucket_iam_member.trackers_writes_snapshot.role == "roles/storage.objectUser"
+    error_message = "The trackers account may create, replace, delete and list objects, and nothing more."
+  }
+
+  assert {
+    condition     = google_storage_bucket_iam_member.trackers_writes_snapshot.condition[0].expression == "resource.name.startsWith(\"projects/_/buckets/miiror-test-assets/objects/datasets/trackers/\") || api.getAttribute(\"storage.googleapis.com/objectListPrefix\", \"\").startsWith(\"datasets/trackers/\")"
+    error_message = "The trackers account must be limited to datasets/trackers/."
+  }
+
+  assert {
+    condition     = google_service_account.trackers.account_id == "miiror-trackers" && google_service_account.deploy.account_id == "miiror-deploy"
+    error_message = "The trackers account must not be the deploy account."
+  }
+
   assert {
     condition     = google_project_iam_custom_role.datasets_writer.permissions == toset(["storage.objects.create", "storage.objects.delete"])
     error_message = "The dataset upload may create and replace objects, and nothing else: no read, no list."
@@ -212,13 +228,23 @@ run "federation" {
   }
 
   assert {
-    condition     = google_iam_workload_identity_pool_provider.github.attribute_condition == "assertion.repository == \"wiiveai/miiror\" && assertion.ref == \"refs/heads/main\" && assertion.workflow_ref == \"wiiveai/miiror/.github/workflows/deploy.yml@refs/heads/main\""
-    error_message = "Only the deploy workflow of wiiveai/miiror on main may deploy."
+    condition     = google_iam_workload_identity_pool_provider.github.attribute_condition == "assertion.repository == \"wiiveai/miiror\" && assertion.ref == \"refs/heads/main\" && assertion.workflow_ref in [\"wiiveai/miiror/.github/workflows/deploy.yml@refs/heads/main\", \"wiiveai/miiror/.github/workflows/trackers.yml@refs/heads/main\"]"
+    error_message = "Only the deploy and trackers workflows of wiiveai/miiror on main may get a token."
   }
 
   assert {
-    condition     = google_service_account_iam_member.github_is_deploy.role == "roles/iam.workloadIdentityUser" && endswith(google_service_account_iam_member.github_is_deploy.member, "/attribute.repository/wiiveai/miiror")
-    error_message = "The federated identity may act as the deploy account only, and only for this repo."
+    condition     = google_service_account_iam_member.github_is_deploy.role == "roles/iam.workloadIdentityUser" && endswith(google_service_account_iam_member.github_is_deploy.member, "/attribute.workflow_ref/wiiveai/miiror/.github/workflows/deploy.yml@refs/heads/main")
+    error_message = "Only the deploy workflow on main may act as the deploy account. The trackers workflow must not."
+  }
+
+  assert {
+    condition     = google_service_account_iam_member.github_is_trackers.role == "roles/iam.workloadIdentityUser" && endswith(google_service_account_iam_member.github_is_trackers.member, "/attribute.workflow_ref/wiiveai/miiror/.github/workflows/trackers.yml@refs/heads/main")
+    error_message = "Only the trackers workflow on main may act as the trackers account."
+  }
+
+  assert {
+    condition     = google_iam_workload_identity_pool_provider.github.attribute_mapping["attribute.workflow_ref"] == "assertion.workflow_ref"
+    error_message = "The workflow_ref claim must be mapped: both bindings are made on it."
   }
 
   assert {
@@ -277,6 +303,7 @@ run "startup_script" {
       "DNS_AAAA=203.0.113.10",
       "DNS_CAA=letsencrypt.org,pki.goog",
       "TIMING_HOSTS=",
+      "TRACKERS_DIR=/opt/miiror/datasets/trackers",
     ])
     error_message = "edge.env must hold exactly the variables the edge reads, with the paths and ports the unit allows."
   }
@@ -338,6 +365,21 @@ run "startup_script" {
       ] : strcontains(google_compute_instance.edge.metadata["startup-script"], "\n${line}\n")
     ])
     error_message = "The startup script must install and start the timer that prunes the request log while the edge is down."
+  }
+
+  # The tracker snapshot is copied from the bucket once a day, deploy or not.
+  assert {
+    condition = alltrue([
+      for line in [
+        "ExecStart=/usr/local/bin/miiror-trackers-sync",
+        "OnCalendar=*-*-* 05:40:00 UTC",
+        "Persistent=true",
+        "systemctl enable --now miiror-trackers-sync.timer",
+        "src=\"gs://$MIIROR_BUCKET/datasets/trackers\"",
+        "dest=\"$root/datasets/trackers\"",
+      ] : strcontains(google_compute_instance.edge.metadata["startup-script"], "\n${line}\n")
+    ])
+    error_message = "The startup script must install miiror-trackers-sync and start its daily timer."
   }
 
   assert {
