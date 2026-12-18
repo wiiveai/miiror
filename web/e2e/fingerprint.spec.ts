@@ -1,8 +1,13 @@
-import { expect, test, type Page } from '@playwright/test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { chromium, expect, test, type Page } from '@playwright/test';
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
-const ready = async (page: Page) => { await page.goto('/'); await expect(page.locator('#log .row.id')).toBeVisible(); };
+// The log in section 01 prints a row every 260 ms, and the ID is the last one: about 4 s on a quiet machine.
+const idRow = (page: Page) => expect(page.locator('#log .row.id')).toBeVisible({ timeout: 15000 });
+const ready = async (page: Page) => { await page.goto('/'); await idRow(page); };
 const keys = (page: Page) => page.locator('#kv td:first-child').allTextContents();
 
 test('shows each component of the device ID, and the rarity as an estimate', async ({ page }) => {
@@ -24,8 +29,29 @@ test('rebuilds the same ID on a second load', async ({ page }) => {
   await ready(page);
   const first = await page.locator('#devid').textContent();
   await page.reload();
-  await expect(page.locator('#log .row.id')).toBeVisible();
+  await idRow(page);
   await expect(page.locator('#devid')).toHaveText(first!);
+});
+
+test('rebuilds the same ID in a normal window, a private window and after clearing cookies', async ({ browser, baseURL }) => {
+  // What the 3 rows under the table claim, in the one browser it can be checked in. A persistent profile
+  // is a normal window. A fresh context shares nothing with it, which is what a private window is.
+  const dir = mkdtempSync(join(tmpdir(), 'miiror-profile-'));
+  const normal = await chromium.launchPersistentContext(dir, { viewport: { width: 1440, height: 900 } });
+  const priv = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const read = async (page: Page) => { await page.goto(baseURL!); await expect(page.locator('#devid')).toHaveText(/·/); return page.locator('#devid').textContent(); };
+    const a = normal.pages()[0] ?? await normal.newPage();
+    const id = await read(a);
+    expect(await a.locator('#same span').allTextContents()).toEqual(['Normal window', 'Private window', 'After clearing cookies']);
+    expect(await read(await priv.newPage())).toBe(id);
+    await normal.clearCookies();
+    await a.evaluate(() => { try { localStorage.clear(); sessionStorage.clear(); } catch { /* nothing to clear */ } });
+    expect(await read(a)).toBe(id);
+  } finally {
+    await normal.close(); await priv.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('says so when the browser adds noise to drawing, and keeps it out of the ID', async ({ page }) => {
@@ -39,7 +65,7 @@ test('says so when the browser adds noise to drawing, and keeps it out of the ID
   await expect(page.locator('#s4 .fp-noise')).toContainText('Your browser adds noise to its drawing signature. We read it 2 times and got 2 answers.');
   const first = await page.locator('#devid').textContent();
   await page.reload();
-  await expect(page.locator('#log .row.id')).toBeVisible();
+  await idRow(page);
   await expect(page.locator('#devid')).toHaveText(first!);
 });
 
@@ -93,6 +119,23 @@ test('fills the row from the backup pool when the edge gives no employer or DNS'
   await expect(page.locator('#says')).toContainText('You read en.');
   await expect(page.locator('#says')).toContainText('Your screen is 1440 × 900');
   expect(await page.locator('#says .say').count()).toBeLessThanOrEqual(6);
+});
+
+test('counts the same number of signals with accessibility settings on, so the share card gives nothing away', async ({ page }) => {
+  const total = async () => {
+    await page.goto('/');
+    await idRow(page);
+    for (const id of ['s2', 's3', 's4', 's5', 's6', 's7', 's8', 's9']) { await page.locator(`#${id}`).evaluate((el) => el.scrollIntoView()); await page.waitForTimeout(250); }
+    await page.waitForTimeout(700);
+    return page.locator('#hudN').textContent();
+  };
+  const off = await total();
+  await page.emulateMedia({ reducedMotion: 'reduce', forcedColors: 'active', contrast: 'more' });
+  const on = await total();
+  await page.locator('#s4').evaluate((el) => el.scrollIntoView());
+  await expect(page.locator('#kv')).toContainText('accessibility settings');
+  expect(Number(off)).toBeGreaterThan(10);
+  expect(on).toBe(off);
 });
 
 test('keeps accessibility settings on the page: in section 04, and in no request, URL or share card', async ({ page }) => {

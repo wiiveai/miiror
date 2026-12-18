@@ -23,7 +23,7 @@ function core(S: Signals, readout: Readout | null, fp: Fingerprint): Maybe[] {
     fp.incognito
       ? ['private window', "You're in a private window. It didn't hide any of this.", `A private window gets a small storage allowance, and your browser tells any page the number. Yours is ${gb(fp.incognito.quota)}.`, 'NO PROMPT']
       : ['incognito', "Incognito wouldn't have hidden any of this.", 'Private windows clear cookies when you close them. Almost everything on this page comes from somewhere else.', 'NO PROMPT'],
-    fp.apps.length && ['installed apps', `You have ${fp.apps.join(' and ')} installed.`, 'Those apps bring their own fonts. We measured how wide a line of text renders, and enough of their fonts answered to be sure.', 'NO PROMPT'],
+    fp.apps.length && ['installed apps', `You have ${fp.apps.join(' and ')} installed.`, 'Those apps bring their own fonts. We measured how wide a line of text renders, and several of their fonts answered. Fonts can be installed without the app, but rarely that many.', 'NO PROMPT'],
     fp.chromium && S.battery && ['battery', `Battery ${Math.round(S.battery.level * 100)}%. ${S.battery.charging ? 'Charging.' : 'On battery.'}`, 'Chrome hands this to any page that asks.', 'CHROME ONLY'],
     ['speed test', `This ${S.touch ? 'device' : 'laptop'} is about ${years} year${years > 1 ? 's' : ''} old.`, ageHow, 'A GUESS'],
   ];

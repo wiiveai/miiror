@@ -11,7 +11,7 @@ import { EMPTY, type Fingerprint } from '../src/fingerprint/index';
 import { readKeyboard } from '../src/fingerprint/keyboard';
 import { MACHINES } from '../src/fingerprint/machines';
 import { canvasAltered, compare } from '../src/fingerprint/noise';
-import { noiseLine, printRows, rarityLines } from '../src/fingerprint/print';
+import { countedRows, noiseLine, printRows, rarityLines, sameRows } from '../src/fingerprint/print';
 import { BITS, DATASET, estimateRarity } from '../src/fingerprint/rarity';
 import { reveals } from '../src/fingerprint/reveals';
 import { readVoiceList } from '../src/fingerprint/voices';
@@ -72,6 +72,13 @@ describe('the device ID', () => {
       ['handshake signature', parts.ja4], ['system, from your packets', 'macOS'], ['graphics chip', 'masked by your browser'],
       ['fonts found', '2 of 47'], ['drawing signature', 'blocked'], ['audio signature', 'blocked'],
     ]);
+  });
+});
+
+describe('the rows that show the ID coming back', () => {
+  it('claim a private window only where that was tested', () => {
+    expect(sameRows({ chromium: true })).toEqual(['Normal window', 'Private window', 'After clearing cookies']);
+    expect(sameRows({ chromium: false })).toEqual(['Normal window', 'After clearing cookies']);
   });
 });
 
@@ -362,7 +369,8 @@ describe('rarity', () => {
   it('is worded as an estimate and names its source', () => {
     const open = rarityLines({ rarity: estimateRarity(['gpu', 'fonts']) })!;
     expect(open.head).toBe('About 1 in 3,500 browsers look like yours.');
-    expect(open.fine).toBe("An estimate, not a count. It adds up how far your graphics chip and fonts each narrowed the 118,934 browsers in AmIUnique's 2016 public study. Those signals overlap, so it runs high.");
+    expect(open.fine).toBe("An estimate, not a count. We read your graphics chip and fonts, but we can't look your values up. This is how far those signals narrowed a typical browser among the 118,934 in AmIUnique's 2016 public study, added up. Those signals overlap, so it runs high.");
+    expect(rarityLines({ rarity: estimateRarity(['gpu']) })!.fine).toBe("An estimate, not a count. We read your graphics chip, but we can't look your values up. This is how far that signal narrowed a typical browser among the 118,934 in AmIUnique's 2016 public study.");
     const capped = rarityLines({ rarity: estimateRarity(['os', 'gpu', 'fonts', 'canvas']) })!;
     expect(capped.head).toBe('About 1 in 118,934 browsers look like yours, or fewer.');
     expect(capped.fine).toContain("that study can't show anything rarer");
@@ -387,6 +395,12 @@ describe('accessibility settings (guardrail 8)', () => {
     expect(printRows(fp()).map((r) => r[0])).not.toContain('accessibility settings');
     const row = printRows(fp({ a11y: ['reduced motion', 'larger text'] })).at(-1);
     expect(row).toEqual(['accessibility settings', 'reduced motion, larger text. Not in your ID. Shown here and sent nowhere.']);
+  });
+  it('add nothing to the signal count, which is printed on the share card', () => {
+    const rows = printRows(fp({ components: components(parts), a11y: ['reduced motion'] }));
+    expect(rows.map((r) => r[0])).toContain('accessibility settings');
+    expect(countedRows(rows)).toEqual(countedRows(printRows(fp({ components: components(parts) }))));
+    expect(countedRows(rows)).toContain('fonts');
   });
   it('are not an input to the device ID or the rarity estimate', () => {
     expect(Object.keys(parts).join(' ')).not.toMatch(/a11y|access|motion|contrast/i);
