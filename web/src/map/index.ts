@@ -5,7 +5,7 @@ import { mulberry } from '../particles/rng';
 import { draw, type Loaded } from './draw';
 import { MAX_RADIUS_KM, MIN_AREA_KM, cover, covered, mercX, mercY, tileKm, worldPerKm, type Tile } from './geo';
 import { readTile } from './mvt';
-import { openArchive, type Archive } from './pmtiles';
+import { openArchive, readRange, type Archive, type ReadRange } from './pmtiles';
 import { sampleStreets } from './streets';
 
 /**
@@ -13,6 +13,7 @@ import { sampleStreets } from './streets';
  *
  * Which tiles are asked for depends on one thing: the network circle in the readout, which the edge worked out itself.
  * The browser's own position never picks a tile. It moves the view over tiles that are already here.
+ * From the moment the button is pressed the map asks for nothing more, so no request can follow the position.
  * If the tiles don't come, nothing here shows and the made-up particle streets stay.
  */
 export interface RealMap {
@@ -20,7 +21,9 @@ export interface RealMap {
   load(): void;
   /** The circle is now `km` in radius: 1 from the network, 2 from timing, 3 from the browser. False when the real map isn't up, and the caller draws the made-up one. */
   circle(step: 1 | 2 | 3, km: number): boolean;
-  /** The button was pressed. Asks for finer tiles of the same circle, before the browser has answered, so the request can't depend on the answer. */
+  /** The button is on screen. Asks for finer tiles of the same circle, so they're here before anyone presses it. */
+  near(): void;
+  /** The button was pressed. Every request for the archive from now on is refused in the page, before it's made. */
   pressed(): void;
   /** Centres the map on the browser's position. Kept in this closure, drawn on this canvas, sent nowhere. */
   pin(lat: number, lon: number): void;
@@ -35,8 +38,8 @@ const RING = { 1: .95, 2: .55, 3: .55 } as const;
 /** The view never goes closer than an eighth of a tile per stage unit: past that the tiles have nothing more to show. */
 const closest = (z: number, lat: number): number => Math.max(.6, tileKm(z, lat) / 8);
 
-export function createRealMap(particles: Particles, stage: HTMLElement, net: Net | null, open: () => Promise<Archive> = openArchive): RealMap {
-  const none: RealMap = { load() {}, circle: () => false, pressed() {}, pin() {} };
+export function createRealMap(particles: Particles, stage: HTMLElement, net: Net | null, read: ReadRange = readRange): RealMap {
+  const none: RealMap = { load() {}, circle: () => false, near() {}, pressed() {}, pin() {} };
   if (!net || !(net.km > 0) || net.km > MAX_RADIUS_KM) return none;
   const RM = reducedMotion(), kmToWorld = worldPerKm(net.lat);
   const canvas = el('canvas', 'realmap');
@@ -46,7 +49,8 @@ export function createRealMap(particles: Particles, stage: HTMLElement, net: Net
   stage.prepend(canvas);
 
   let status: 'idle' | 'loading' | 'up' | 'off' = 'idle';
-  let archive: Archive | null = null, base: Loaded[] = [], fine: Loaded[] | null = null, askedFine = false;
+  let archive: Archive | null = null, base: Loaded[] = [], fine: Loaded[] | null = null, wantFine = false, askedFine = false, frozen = false;
+  const guarded: ReadRange = (from, length) => (frozen ? Promise.reject(new Error('map: asked for nothing after the press')) : read(from, length));
   let step: 1 | 2 | 3 = 1, km = net.km, pinAt: { x: number; y: number; lat: number; lon: number } | null = null;
   const now = { cx: mercX(net.lon), cy: mercY(net.lat), kmPerUnit: net.km / RING[1] }, to = { ...now };
   let drawn = '';
@@ -95,13 +99,26 @@ export function createRealMap(particles: Particles, stage: HTMLElement, net: Net
     particles.setStreets(null);
   }
 
+  /** The finer tiles: the network circle itself, at the deepest zoom where it's 6 tiles wide or fewer. 49 at most. */
+  function finer(): void {
+    if (!wantFine || askedFine || frozen || status !== 'up' || !archive) return;
+    askedFine = true;
+    const tiles = cover(net!.lat, net!.lon, Math.max(MIN_AREA_KM, net!.km * 2), 6, archive.minZoom, archive.maxZoom);
+    if (tiles[0].z <= base[0].tile.z) return;
+    void fetchAll(archive, tiles).then((loaded) => {
+      if (status !== 'up') return;
+      fine = loaded; canvas.dataset.fine = String(loaded.length); canvas.dataset.fineZ = String(loaded[0].tile.z);
+      apply();
+    }, () => { /* The first tiles still draw. */ });
+  }
+
   return {
     load() {
       if (status !== 'idle') return;
       status = 'loading';
       void (async () => {
         try {
-          archive = await open();
+          archive = await openArchive(guarded);
           base = await fetchAll(archive, cover(net.lat, net.lon, net.km * VIEW, 3, archive.minZoom, archive.maxZoom));
         } catch { status = 'off'; return; }
         if (status !== 'loading') return;
@@ -112,6 +129,7 @@ export function createRealMap(particles: Particles, stage: HTMLElement, net: Net
         apply();
         Object.assign(now, to);
         requestAnimationFrame(frame);
+        finer();
       })();
     },
     circle(s, r) {
@@ -120,17 +138,8 @@ export function createRealMap(particles: Particles, stage: HTMLElement, net: Net
       apply();
       return true;
     },
-    pressed() {
-      if (askedFine || status !== 'up' || !archive) return;
-      askedFine = true;
-      const tiles = cover(net.lat, net.lon, Math.max(MIN_AREA_KM, net.km * 2), 6, archive.minZoom, archive.maxZoom);
-      if (tiles[0].z <= base[0].tile.z) return;
-      void fetchAll(archive, tiles).then((loaded) => {
-        if (status !== 'up') return;
-        fine = loaded; canvas.dataset.fine = String(loaded.length);
-        apply();
-      }, () => { /* The first tiles still draw. */ });
-    },
+    near() { wantFine = true; finer(); },
+    pressed() { frozen = true; },
     pin(lat, lon) {
       if (status !== 'up') return;
       // A position off the tiles we hold would need new tiles, and asking for them would say where it is. So the real map steps aside.

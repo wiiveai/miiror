@@ -44,10 +44,19 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(canvas(page)).toHaveClass(/on/);
     await expect(page.locator('#mapSrc')).toBeVisible();
     await expect(canvas(page)).toHaveAttribute('data-z', '10');
+    // 1 request for the header and directory, then 1 per tile: 16 tiles at most to draw the circle.
+    const first = Number(await canvas(page).getAttribute('data-tiles'));
+    expect(first).toBeLessThanOrEqual(16);
+    // The finer tiles wait until the button is on screen.
+    await page.locator('#geoBtn').scrollIntoViewIfNeeded();
+    await expect(canvas(page)).toHaveAttribute('data-fine', /^\d+$/, { timeout: 15000 });
+    const fine = Number(await canvas(page).getAttribute('data-fine'));
+    expect(fine).toBeLessThanOrEqual(49);
+    await page.waitForLoadState('networkidle');
     const asked = ranges(requests);
     expect(asked[0]).toBe('bytes=0-16383');
     expect(asked.every((r) => /^bytes=\d+-\d+$/.test(r))).toBe(true);
-    expect(asked.length).toBeLessThanOrEqual(17);
+    expect(asked).toHaveLength(1 + first + fine);
     const origin = new URL(page.url()).origin;
     expect(requests.map((r) => r.url()).filter((u) => !u.startsWith(origin) && !u.startsWith('data:') && !u.startsWith('blob:') && !/^https:\/\/[0-9a-f]{40}\.d\.localhost\/x$/.test(u))).toEqual([]);
     for (const r of requests.filter((q) => new URL(q.url()).pathname === MAP)) {
@@ -72,14 +81,20 @@ test('asks for tiles at least 20 km across, even when the network circle is 1 km
   page.on('request', (r) => requests.push(r));
   await enter(page);
   await expect(canvas(page)).toHaveClass(/on/);
-  const z = Number(await canvas(page).getAttribute('data-z'));
-  const byRange = await tilesByRange(z, fixture.geo.lat, fixture.geo.lon);
-  const tiles = ranges(requests).slice(1).map((r) => byRange.get(r));
-  expect(tiles.length).toBeGreaterThan(0);
-  expect(tiles.every(Boolean)).toBe(true);
-  const xs = tiles.map((t) => t!.x), ys = tiles.map((t) => t!.y), km = tileKm(z, fixture.geo.lat);
-  expect((Math.max(...xs) - Math.min(...xs) + 1) * km).toBeGreaterThanOrEqual(20);
-  expect((Math.max(...ys) - Math.min(...ys) + 1) * km).toBeGreaterThanOrEqual(20);
+  await expect(canvas(page)).toHaveAttribute('data-fine', /^\d+$/, { timeout: 15000 });
+  await page.waitForLoadState('networkidle');
+  const first = Number(await canvas(page).getAttribute('data-tiles')), asked = ranges(requests).slice(1);
+  // Both sets: the tiles the circle is drawn on, and the finer ones for the pin.
+  for (const [attr, set] of [['data-z', asked.slice(0, first)], ['data-fine-z', asked.slice(first)]] as const) {
+    const z = Number(await canvas(page).getAttribute(attr));
+    const byRange = await tilesByRange(z, fixture.geo.lat, fixture.geo.lon);
+    const tiles = set.map((r) => byRange.get(r));
+    expect(tiles.length, attr).toBeGreaterThan(0);
+    expect(tiles.every(Boolean), attr).toBe(true);
+    const xs = tiles.map((t) => t!.x), ys = tiles.map((t) => t!.y), km = tileKm(z, fixture.geo.lat);
+    expect((Math.max(...xs) - Math.min(...xs) + 1) * km, attr).toBeGreaterThanOrEqual(20);
+    expect((Math.max(...ys) - Math.min(...ys) + 1) * km, attr).toBeGreaterThanOrEqual(20);
+  }
 });
 
 test('draws the circle to scale: the readout radius first', async ({ page }) => {
@@ -113,33 +128,36 @@ test('draws the circle to scale: then the timing result', async ({ page }) => {
   await expect.poll(async () => Math.abs(await ringKm(page) / km - 1), { timeout: 20000 }).toBeLessThan(.02);
 });
 
-/** Presses the button with the browser set to answer with this position, and returns every request made after the press. */
-async function showExactly(page: Page, latitude: number, longitude: number): Promise<string[]> {
+/** Presses the button with the browser set to answer with this position. Returns the map's requests before the press and every request after it. */
+async function showExactly(page: Page, latitude: number, longitude: number): Promise<{ before: string[]; after: string[] }> {
   await page.context().grantPermissions(['geolocation']);
   await page.context().setGeolocation({ latitude, longitude, accuracy: 12 });
   await page.route('**/t/*', (route) => route.abort());
   await readoutIs(page, noTcp);
+  const before: Request[] = [], after: string[] = [];
+  let pressed = false;
+  page.on('request', (r) => { if (pressed) after.push([r.method(), r.url(), JSON.stringify(r.headers()), r.postData() ?? ''].join(' ')); else before.push(r); });
   await enter(page);
   await expect(canvas(page)).toHaveClass(/on/);
   await expect.poll(() => ringKm(page), { timeout: 20000 }).toBeCloseTo(40, 0);
+  // The button is on screen, so the finer tiles of the network circle come without a press.
+  await expect(canvas(page)).toHaveAttribute('data-fine', /^\d+$/, { timeout: 15000 });
   await page.waitForLoadState('networkidle');
-  const after: string[] = [];
-  page.on('request', (r) => after.push([r.method(), r.url(), JSON.stringify(r.headers()), r.postData() ?? ''].join(' ')));
+  pressed = true;
   await page.locator('#geoBtn').click();
   await expect(page.locator('#ringLabel')).toHaveText('± 12 m');
   await expect(page.locator('#pin')).toHaveClass(/on/);
-  await expect(canvas(page)).toHaveAttribute('data-fine', /^\d+$/);
-  await page.waitForTimeout(700);
-  return after;
+  await page.waitForTimeout(1000);
+  return { before: ranges(before), after };
 }
 
-test('"Show me exactly" draws the pin in the browser, and no request after the click carries the position', async ({ browser }) => {
+test('"Show me exactly" draws the pin in the browser, and no request at all follows the click', async ({ browser }) => {
   // The page runs twice here, once per position.
   test.setTimeout(90000);
   const here = { lat: 32.8037, lon: -96.7512 }, there = { lat: 32.6954, lon: -96.9128 };
   const run = async (at: { lat: number; lon: number }) => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } }), page = await context.newPage();
-    const after = await showExactly(page, at.lat, at.lon);
+    const { before, after } = await showExactly(page, at.lat, at.lon);
     await expect(canvas(page)).toHaveClass(/on/);
     await expect(page.locator('#geoMsg')).toHaveText(/^There you are, [\d.]+ seconds after you said yes\. This position stays in this tab\.$/);
     // The map moved to the position: the scale is now a few km across the stage, and the canvas still draws.
@@ -147,7 +165,7 @@ test('"Show me exactly" draws the pin in the browser, and no request after the c
     // Nothing on the page carries the position either: no attribute, no text.
     const html = await page.content();
     await context.close();
-    return { after, html };
+    return { before, after, html };
   };
   const a = await run(here), b = await run(there);
   for (const [at, got] of [[here, a], [there, b]] as const) {
@@ -158,11 +176,32 @@ test('"Show me exactly" draws the pin in the browser, and no request after the c
       }
     }
   }
-  // The press asks for finer tiles of the whole network circle. 2 different positions, the same requests.
-  const maps = (after: string[]) => after.filter((r) => r.includes(MAP)).map((r) => /"range":"([^"]+)"/.exec(r)?.[1]).sort();
-  expect(maps(a.after).length).toBeGreaterThan(8);
-  expect(maps(a.after)).toEqual(maps(b.after));
-  expect(a.after.filter((r) => !r.includes(MAP))).toEqual([]);
+  // Not one request after the press, wherever the visitor is.
+  expect(a.after).toEqual([]);
+  expect(b.after).toEqual([]);
+  // Every tile was asked for before it, from the network circle alone: 2 positions, the same byte ranges.
+  expect(a.before.length).toBeGreaterThan(30);
+  expect([...a.before].sort()).toEqual([...b.before].sort());
+});
+
+test('a press while the tiles are still on their way stops the map from asking for more', async ({ page, context }) => {
+  await context.grantPermissions(['geolocation']);
+  await context.setGeolocation({ latitude: 32.8037, longitude: -96.7512, accuracy: 12 });
+  await page.route('**/t/*', (route) => route.abort());
+  await readoutIs(page, noTcp);
+  // The archive's first 16 KB take 1.5 seconds to arrive.
+  await page.route(`**${MAP}`, async (route) => { await new Promise((done) => setTimeout(done, 1500)); await route.fallback(); });
+  const asked: string[] = [];
+  page.on('request', (r) => { if (new URL(r.url()).pathname === MAP) asked.push(r.headers().range ?? 'none'); });
+  await enter(page);
+  await expect.poll(() => asked).toEqual(['bytes=0-16383']);
+  await page.locator('#geoBtn').click();
+  await expect(page.locator('#ringLabel')).toHaveText('± 12 m');
+  await expect(page.locator('#pin')).toHaveClass(/on/);
+  await page.waitForTimeout(2500);
+  // The header came back after the press. No tile was asked for, and the particle streets stayed.
+  expect(asked).toEqual(['bytes=0-16383']);
+  await expect(canvas(page)).not.toHaveClass(/on/);
 });
 
 test('on no: "Good call." and the circle stays', async ({ page }) => {

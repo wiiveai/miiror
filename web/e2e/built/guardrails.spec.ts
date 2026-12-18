@@ -29,7 +29,7 @@ function allowedPaths(): string[] {
   const token = (JSON.parse(readFileSync(fileURLToPath(new URL('../../fixtures/readout.json', import.meta.url)), 'utf8')) as { dns: { token: string } }).dns.token;
   return [
     '/', '/api/readout', '/api/trace', `/api/dns/${token}`, ...EVENTS.map((e) => `/api/count/${e}`),
-    '/data/trackers/_meta.json', '/data/trackers/_sites.json', '/data/trackers/_top.json', ...REGIONS.map((r) => `/t/${r.id}`),
+    '/data/trackers/_meta.json', '/data/trackers/_sites.json', '/data/trackers/_top.json', '/data/map/streets.pmtiles', ...REGIONS.map((r) => `/t/${r.id}`),
     ...files.map((f) => `/assets/${f}`), ...fonts,
   ];
 }
@@ -152,7 +152,7 @@ test('a full visit sends nothing the visitor made, stores nothing, asks for noth
   for (const s of secrets) expect(decodeURIComponent(here.href).includes(s), `the address bar carries "${s}"`).toBe(false);
   // Links out carry a fixed tag and nothing about the visitor.
   const links = await page.locator('a[href^="http"]').evaluateAll((as) => [...new Set(as.map((a) => (a as HTMLAnchorElement).href))].sort());
-  expect(links).toEqual(['https://cppa.ca.gov/data_broker_registry/', 'https://github.com/wiiveai/miiror', 'https://wiive.it/?ref=miiror', 'https://wiive.it/how?ref=miiror']);
+  expect(links).toEqual(['https://cppa.ca.gov/data_broker_registry/', 'https://github.com/wiiveai/miiror', 'https://wiive.it/?ref=miiror', 'https://wiive.it/how?ref=miiror', 'https://www.openstreetmap.org/copyright']);
 
   // Guardrail 4: nothing asked the browser for a prompt. This visit never pressed a permission button.
   expect(probe.asked, 'permission-gated reads with no button press').toEqual([]);

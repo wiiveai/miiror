@@ -52,7 +52,7 @@ The page asks for `/api/readout` once. `src/readout/parse.ts` checks the answer 
 |---|---|---|
 | `https://<token>.d.<page host>/x` | the readout has `dns.token` | nothing. It makes the visitor's resolver ask our DNS server |
 | `GET /api/dns/<token>` | right after | 03's DNS line, only when the answer names a provider |
-| `GET /data/map/streets.pmtiles` | on reaching 02, when the readout has a network circle, and again on "Show me exactly" | 02's map. Byte ranges only. See "The map" |
+| `GET /data/map/streets.pmtiles` | on reaching 02, when the readout has a network circle, until "Show me exactly" is pressed | 02's map. Byte ranges only. See "The map" |
 | `GET /api/trace` | once, when there's a readout | 02's route panel. Hidden on any answer but a 200 with hops |
 | `POST /api/count/<event>` | visit, shared link, section 07, share tap, wiive click | nothing. Once each per page load, no body |
 
@@ -90,7 +90,7 @@ After a contract change, run `gen:readout`. A test fails until you do.
 | `tests/guardrails.test.ts` | a new way to send or store, a write to the address bar, a read of the section 06 text outside `replay/typing.ts`, a permission read outside a click, anything on the share card but its fixed words and bare counts |
 | `e2e/built/guardrails.spec.ts` | a real visit to the built page where a request, the URL, storage or the card carries what was typed, the device ID, the employer or an accessibility setting |
 | `e2e/built/csp.spec.ts` | any Content-Security-Policy violation under the policy in `edge/server/server.go` |
-| `tests/map.test.ts`, `e2e/map.spec.ts` | a tile area under 20 km wide, a tile request that changes with the browser's position, a request after "Show me exactly" that carries the coordinates, a circle that isn't to scale |
+| `tests/map.test.ts`, `e2e/map.spec.ts` | a tile area under 20 km wide, a tile request that changes with the browser's position, any request after "Show me exactly", a circle that isn't to scale |
 | `tests/workflow.test.ts` | an action in `web.yml` that isn't `actions/*` pinned to a commit |
 
 ## The map
@@ -100,7 +100,7 @@ Section 02 draws the visitor's real area: streets and water, one colour, no labe
 1. **One archive.** The file is a [PMTiles](https://github.com/protomaps/PMTiles) v3 archive cut from the Protomaps basemap, which is OpenStreetMap data (ODbL). The edge serves byte ranges of it from `MAP_FILE` (`edge/README.md`). `src/map/pmtiles.ts` reads the header and root directory in 1 request of 16 KB, then 1 request per tile, plus 1 per leaf directory. Each request is a `Range` header and nothing else: no cookie, no Referer, no query.
 2. **Which tiles.** `cover()` in `src/map/geo.ts` picks them from the network circle in the readout, `geo.lat`, `geo.lon` and `geo.radiusKm`, which the edge worked out itself. The area is 2.6 times the radius across and never under 20 km, at the deepest zoom where that is 3 tiles wide or fewer. That's 16 tiles at most. A circle over 1,500 km in radius gets no map: a circle that size isn't round on a flat map.
 3. **The circle is to scale.** The dashed ring is `geo.radiusKm` on the map, then the timing result. The view zooms so the ring keeps its place on the stage.
-4. **"Show me exactly".** The press asks for finer tiles of the same network circle, 49 at most, before the browser has answered, so those requests can't depend on the answer. The position then moves the view over tiles the page already holds and the pin sits at the centre. `pin()` in `src/map/index.ts` can't reach the archive, and `tests/hosts.test.ts` fails if that changes. A position off the tiles would need new tiles, and asking for them would say where it is, so the real map steps aside and the particle streets come back.
+4. **"Show me exactly".** When the button comes on screen the page asks for finer tiles of the same network circle, 49 at most. A press shuts the archive: from then on `src/map/index.ts` refuses every read before it becomes a request, so nothing follows the position out of the tab. The position moves the view over tiles the page already holds and the pin sits at the centre. `pin()` can't reach the archive, and `tests/hosts.test.ts` fails if that changes. A position off the tiles would need new tiles, and asking for them would say where it is, so the real map steps aside and the particle streets come back. A press before the first tiles arrive leaves the particle streets too.
 5. **No.** The circle stays where it was.
 6. **When tiles fail.** A 404, a file that isn't an archive, one missing tile: the canvas never shows and the made-up particle streets stay, as before.
 

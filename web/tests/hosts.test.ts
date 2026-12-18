@@ -127,13 +127,20 @@ describe('hosts', () => {
     expect(s02.match(/getCurrentPosition/g)).toHaveLength(1);
     expect(s02.indexOf("btn.addEventListener('click'")).toBeLessThan(s02.indexOf('getCurrentPosition'));
     expect(s02.indexOf('getCurrentPosition')).toBeLessThan(s02.indexOf('return {'));
-    // In the map, tiles are asked for in load() and pressed(). Both take no argument, and both read the network circle only.
+    // In the map, tiles are picked in load() and finer(). Both take no argument, and both read the network circle only.
     const map = text('src/map/index.ts');
     expect(map.match(/\bcover\(/g)).toHaveLength(2);
-    for (const call of map.match(/\bcover\([^)]*\)/g) ?? []) expect(call).toMatch(/^cover\(net\.lat, net\.lon, /);
+    for (const call of map.match(/\bcover\([^)]*\)/g) ?? []) expect(call).toMatch(/^cover\(net!?\.lat, net!?\.lon, /);
     const pin = /\n    pin\(lat, lon\) \{([\s\S]*?)\n    \},/.exec(map)?.[1] ?? '';
     expect(pin).toContain('pinAt =');
-    expect(pin).not.toMatch(/fetchAll|archive|open\(|cover\(/);
+    expect(pin).not.toMatch(/fetchAll|archive|open\(|cover\(|finer\(/);
+    // A press shuts the archive for good: every read after it is refused before it becomes a request.
+    expect(map).toMatch(/pressed\(\) \{ frozen = true; \}/);
+    expect(map).toMatch(/frozen \? Promise\.reject\(/);
+    expect(map).toMatch(/openArchive\(guarded\)/);
+    expect(map.match(/frozen = /g)).toHaveLength(2);
+    expect(s02.indexOf('real.pressed()')).toBeLessThan(s02.indexOf('getCurrentPosition'));
+    expect(s02.indexOf('real.pressed()')).toBeGreaterThan(s02.indexOf("btn.addEventListener('click'"));
     // Nothing in src/map but the archive reader can send, and the reader never sees a position.
     expect(sources.filter(([f, t]) => f.startsWith('src/map/') && /\bfetch\s*\(|sendBeacon/.test(t)).map(([f]) => f)).toEqual(['src/map/pmtiles.ts']);
     expect(text('src/map/pmtiles.ts')).not.toMatch(/\blat\b|\blon\b|pin/);

@@ -56,6 +56,9 @@ export function s02({ signals: S, readout, hud, particles, recorder }: Ctx): Sec
   }
   $('#vpn').textContent = vpnLine(S.city, readout);
 
+  // The finer map tiles are asked for when the button comes on screen, so a press has nothing left to ask for.
+  new IntersectionObserver((seen, io) => { if (seen.some((e) => e.isIntersecting)) { io.disconnect(); real.near(); } }).observe(btn);
+
   btn.addEventListener('click', () => {
     const t = performance.now();
     if (!navigator.geolocation) { msg.textContent = 'This browser has no location to give. Good browser.'; return; }
