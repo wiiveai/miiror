@@ -25,9 +25,19 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
-        with:
-          tofu_version: 1.10.6
+      # Fetched from OpenTofu's own release and checked against a pinned hash,
+      # so this job runs no third-party action.
+      - name: Install OpenTofu
+        env:
+          TOFU_VERSION: 1.10.6
+          TOFU_SHA256: 15b7bed76420b50da3e121769c43341df8cd57d751ca14e6dbe9c850124c6dac
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/tofu.zip" \
+            "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_amd64.zip"
+          echo "${TOFU_SHA256}  $RUNNER_TEMP/tofu.zip" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/tofu"
+          unzip -q "$RUNNER_TEMP/tofu.zip" tofu -d "$RUNNER_TEMP/tofu"
+          echo "$RUNNER_TEMP/tofu" >> "$GITHUB_PATH"
 
       - name: tofu fmt
         run: tofu fmt -check -recursive -diff
