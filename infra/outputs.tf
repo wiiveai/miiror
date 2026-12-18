@@ -42,3 +42,13 @@ output "timing_addresses" {
     }
   }
 }
+
+output "timing_servers" {
+  description = "The 9 timing servers, by region: the Cloud Run address, and the miiror name once timing_names is set and the region can be mapped."
+  value = {
+    for region, t in local.timing_regions : region => {
+      run_url = google_cloud_run_v2_service.timing[region].uri
+      name    = contains(keys(local.timing_mapped), region) ? "t-${region}.${var.domain}" : null
+    }
+  }
+}

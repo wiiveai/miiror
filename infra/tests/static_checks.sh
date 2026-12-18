@@ -53,8 +53,25 @@ fi
 
 # 5. Guardrail 2: nothing that records visitor addresses outside the edge's
 #    own log.
-if grep -nE '^[[:space:]]*(log_config|enable_logging|enable_flow_logs)\b|google_logging_|google_monitoring_|google_compute_packet_mirroring' "$dir"/*.tf; then
+#    The one google_logging_ resource allowed is an exclusion, which can
+#    only take log lines away.
+if grep -nE '^[[:space:]]*(log_config|enable_logging|enable_flow_logs)\b|google_logging_|google_monitoring_|google_compute_packet_mirroring' "$dir"/*.tf |
+  grep -vE '(resource "|[^a-z_])google_logging_project_exclusion\b'; then
   fail "no flow log, firewall log, log sink or packet mirror may be added"
+fi
+
+# 5b. The timing servers are Cloud Run, and Cloud Run logs every request with
+#     the visitor's address unless an exclusion drops it. Every service must
+#     wait for that exclusion, and the exclusion must cover every revision.
+if grep -qE '^resource "google_cloud_run' "$dir"/*.tf; then
+  if ! grep -qE '^[[:space:]]*filter[[:space:]]*=[[:space:]]*"resource\.type=\\"cloud_run_revision\\""$' "$dir"/*.tf; then
+    fail "Cloud Run needs the log exclusion with the filter resource.type=\"cloud_run_revision\""
+  fi
+  services="$(grep -cE '^resource "google_cloud_run(_v2)?_(service|job)"' "$dir"/*.tf | awk -F: '{n += $NF} END {print n}')"
+  waits="$(grep -cE '^[[:space:]]*depends_on[[:space:]]*=.*google_logging_project_exclusion\.timing' "$dir"/*.tf | awk -F: '{n += $NF} END {print n}')"
+  if ((waits < services)); then
+    fail "every Cloud Run service must depend on google_logging_project_exclusion.timing"
+  fi
 fi
 
 # 6. No service account key. The deploy uses Workload Identity Federation.

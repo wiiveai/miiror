@@ -12,6 +12,7 @@ OpenTofu for the miiror GCP project. miiror has its own project, apart from the 
 | `deploy.tf` | Workload Identity Federation for GitHub Actions, and the deploy service account |
 | `datasets.tf` | a second Workload Identity pool and the `miiror-datasets` service account: the `geo-refresh` workflow, and only it, may write and replace objects under `datasets/geo/` |
 | `timing.tf` | extra tiny VMs in other regions. None by default. See "Timing VMs" |
+| `run.tf` | the timing servers: a tiny Cloud Run service in 9 regions, and the rule that drops its logs. See "Timing servers" |
 | `files/` | the startup script, the systemd unit, the journal cap, `miiror-deploy` and `miiror-log-ttl` |
 | `tests/` | plan-time checks run with `tofu test`, and shell tests for the 2 scripts. None needs GCP credentials |
 
@@ -102,6 +103,8 @@ The workflow skips itself until the repository variables in step 5 below are set
 | `DNS_NS` | `ns1.<domain>,ns2.<domain>`, the same 2 names as the `nameserver_records` output |
 | `DNS_A` | the `ipv4` output. Setting it turns the DNS server on |
 | `DNS_AAAA` | the `ipv6` output |
+| `DNS_CAA` | `letsencrypt.org,pki.goog`. Google gets the timing names' certificates from either |
+| `TIMING_HOSTS` | the mapped timing names, comma separated. Empty until `timing_names` is set |
 | `TRACKERS_DIR` | `/opt/miiror/datasets/trackers`, copied from `datasets/trackers/` in the bucket by `miiror-deploy` and, once a day, by `miiror-trackers-sync` |
 
 `STATS_TOKEN`, the bearer token for `GET /api/stats`, is not in `edge.env`. The startup script makes it on the VM, once, in `/etc/miiror/stats.env` (root and `miiror` can read it), and the unit loads that file too. It is never in the repo, the OpenTofu state or the instance metadata. Read it with `sudo cat /etc/miiror/stats.env`. To replace it: delete the file, run `sudo google_metadata_script_runner startup`, then `sudo systemctl restart miiror-edge`.
@@ -110,7 +113,7 @@ The workflow skips itself until the repository variables in step 5 below are set
 
 `DNS_A` and `DNS_AAAA` come from the 2 reserved addresses, so the zone answers with the same addresses the registrar's glue records hold. The edge can't read them off its own sockets: GCP gives the VM a private IPv4 address and translates.
 
-`DNS_CAA` is not set, so the zone's CAA record allows `letsencrypt.org` and no other CA. That covers Let's Encrypt production and staging. If `acme_directory_url` ever names another CA, add `DNS_CAA` with that CA's domain to the startup script in the same change, or the CA will refuse to issue.
+`DNS_CAA` allows `letsencrypt.org`, for the edge's own certificates (production and staging), and `pki.goog`, because Google issues the timing names' certificates from Let's Encrypt or from Google Trust Services. If `acme_directory_url` ever names another CA, add that CA's domain to `DNS_CAA` in the startup script in the same change, or the CA will refuse to issue.
 
 `ASN_FILE` is not set. The DNS server names a resolver's provider from the ASN database in `GEO_DIR`, the same file the readout and the trace use, so there is one network table and one job that refreshes it. Until `datasets/geo/` holds the files, `GET /api/dns/<token>` returns the resolver's masked address with no provider name, and the page hides the line.
 
@@ -249,6 +252,44 @@ Each zone gets 1 VM, a static IPv4 and IPv6 address, and a subnet (`10.10.1.0/24
 
 This is the machines only. What runs on them, how it gets there and which `miiror.com` names point at them is a later ticket.
 
+Cost: each VM is billed all month whether or not anyone visits. Roughly 7 to 9 USD a month for the e2-micro (it varies by region), about 1 for the disk and about 4 for the IPv4 address. Call it 12 to 14 USD a month for each zone in the list, before traffic. These are list prices from memory, so check Google's price list before adding zones.
+
+## Timing servers
+
+`run.tf` makes `miiror-timing`, a Cloud Run service, in 9 regions: `us-west1`, `us-central1`, `us-east4`, `europe-west1`, `europe-north1`, `asia-northeast1`, `asia-southeast1`, `southamerica-east1` and `australia-southeast1`. Each answers `GET /t` with an empty 204 and the header `Access-Control-Allow-Origin: https://<domain>`. Everything else is a 404. The page times them from your browser (`web/README.md`, "Region timing").
+
+The service is stock nginx, pinned by digest, with the config in `files/timing-nginx.conf.tftpl`. `tests/timing_nginx_test.sh` runs that config in a real nginx and checks the answers.
+
+### Cost
+
+Check these against Google's price list before the first apply. They are list prices for request-based billing, from memory.
+
+- **Idle: 0.** Every service scales to 0 and nothing is billed while no request is in flight. The domain mappings and their certificates are free.
+- **Normal use: about 0.** One visit makes 21 requests (3 to each of 7 regions), each a few milliseconds of CPU. The project's free allowance is 2 million requests and 180,000 vCPU-seconds a month, which is about 95,000 visits. Past that, requests cost about 0.40 USD a million: 100,000 more visits is under 1 USD.
+- **Under abuse: not 0, and not capped by a budget.** The endpoint is public and anyone can call it in a loop. What caps it is `max_instance_count = 2`: at most 2 instances a region, 18 in all. If someone kept all 18 busy for a month, CPU and memory would come to roughly 1,100 USD, and each instance can serve thousands of requests a second at 0.40 USD a million on top. Nothing in this repo alerts on that. Before `timing_names` is set, add a billing budget with an alert on the project by hand (a budget lives on the billing account, which this code doesn't manage), and lower `max_instance_count` to 1 if 2 is more than the page needs.
+
+What keeps rule 2:
+
+- nginx writes no access log and no error log.
+- Cloud Run writes its own request log, with your address, to Cloud Logging. `google_logging_project_exclusion.timing` drops every Cloud Run line in the project before it is stored. The services wait for it. `static_checks.sh` fails if it goes. The exclusion acts on this project's own log bucket. A log sink set on the organisation or folder above the project is outside this code and would still get a copy, so check there is none before the first apply: `gcloud logging sinks list --organization <id>`.
+- The service runs as `miiror-timing`, an account that is granted nothing.
+- Nobody is granted the right to call it. The caller check is switched off on the service instead, so no grant names everyone.
+
+### The names
+
+Set `timing_names = true` to put `t-<region>.<domain>` on the services. Before you do:
+
+1. Verify the domain for the Google account that runs `tofu`: `gcloud domains verify miiror.com`. Search Console gives you a TXT record. The edge's DNS can't serve an arbitrary TXT record yet, so verify while the domain's DNS is still at the old host. After that it needs a change to `edge/dns` first.
+2. Check the organisation lets a service switch its caller check off (`constraints/run.managed.requireInvokerIam` not enforced).
+
+Then `tofu apply`, and run the startup script again on the VM so the edge gets `TIMING_HOSTS` (see "Day to day"). The edge's DNS answers each name with a CNAME to `ghs.googlehosted.com` and its policy lets the page call them. Google's certificate for a new name takes from 15 minutes to a day.
+
+### 2 regions have no name
+
+Cloud Run's domain mappings exist in 10 regions. São Paulo and Sydney aren't among them. Those 2 services run and answer on their `run.app` address (`tofu output timing_servers`), but the page only calls `miiror.com`, so it doesn't ask them. It times 7 regions.
+
+Google's other way to name them is a load balancer with a serverless backend. `static_checks.sh` bans every load balancer resource, to keep one from ever landing in front of the edge. One in front of a timing server would hide nothing, since a timing server reads nothing. But loosening that check is a decision for a person, so it isn't made here. The other way is a VM from `timing.tf` in each of the 2 regions, running the same nginx config behind its own certificate.
+
 ## Checks
 
 CI (`.github/workflows/infra.yml`) runs these on every PR that touches `infra`:
@@ -258,9 +299,10 @@ tofu fmt -check -recursive
 tofu init -backend=false
 tofu validate
 tofu test
-bash tests/static_checks.sh   # no load balancer or CDN, no IAM grant beyond the 9 listed, no logs, no key, the unit keeps what the SYN capture needs
+bash tests/static_checks.sh   # no load balancer or CDN, no IAM grant beyond the 9 listed, no logs (and Cloud Run's are dropped), no key, the unit keeps what the SYN capture needs
 bash tests/deploy_test.sh     # miiror-deploy: hashes, health check, rollback
 bash tests/log_ttl_test.sh    # miiror-log-ttl: prunes while the edge is down
+bash tests/timing_nginx_test.sh  # the timing servers' nginx config, in a real nginx: 204, one origin, no cookie, no log
 bash tests/trackers_sync_test.sh   # miiror-trackers-sync: copies the snapshot, waits for a deploy, touches nothing else
 shellcheck files/*.sh tests/*.sh
 ```

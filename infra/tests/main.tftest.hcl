@@ -301,6 +301,8 @@ run "startup_script" {
       "DNS_NS=ns1.miiror.example,ns2.miiror.example",
       "DNS_A=203.0.113.10",
       "DNS_AAAA=203.0.113.10",
+      "DNS_CAA=letsencrypt.org,pki.goog",
+      "TIMING_HOSTS=",
       "TRACKERS_DIR=/opt/miiror/datasets/trackers",
     ])
     error_message = "edge.env must hold exactly the variables the edge reads, with the paths and ports the unit allows."
@@ -547,4 +549,89 @@ run "rejects_two_timing_vms_in_one_region" {
   }
 
   expect_failures = [var.timing_zones]
+}
+
+# WII-6798: 9 timing servers on Cloud Run, public, with no log anywhere.
+run "timing_servers" {
+  command = plan
+
+  assert {
+    condition = [
+      for prefix in ["us-", "europe-", "asia-", "southamerica-", "australia-"] :
+      length([for region in keys(google_cloud_run_v2_service.timing) : region if startswith(region, prefix)])
+    ] == [3, 2, 2, 1, 1]
+    error_message = "There must be 3 timing servers in the US, 2 in Europe, 2 in Asia, 1 in South America and 1 in Australia."
+  }
+
+  assert {
+    condition     = alltrue([for region, s in google_cloud_run_v2_service.timing : s.location == region && s.invoker_iam_disabled && s.ingress == "INGRESS_TRAFFIC_ALL"])
+    error_message = "Each timing server must be public in its own region, with no IAM grant that names everyone."
+  }
+
+  assert {
+    condition     = alltrue([for s in google_cloud_run_v2_service.timing : s.template[0].service_account == google_service_account.timing.email])
+    error_message = "The timing servers must run as the account that is granted nothing."
+  }
+
+  assert {
+    condition     = alltrue([for s in google_cloud_run_v2_service.timing : can(regex("^docker\\.io/library/nginx@sha256:[0-9a-f]{64}$", s.template[0].containers[0].image))])
+    error_message = "The timing image must be pinned by digest."
+  }
+
+  assert {
+    condition = alltrue(flatten([
+      for s in google_cloud_run_v2_service.timing : [
+        for line in [
+          "access_log off;",
+          "error_log /dev/null crit;",
+          "location = /t {",
+          "add_header Access-Control-Allow-Origin \"https://miiror.example\" always;",
+          "return 204;",
+        ] : strcontains(one(s.template[0].containers[0].env).value, line)
+      ]
+    ]))
+    error_message = "GET /t must answer an empty 204, open to the page's origin and no other, and nginx must write no log."
+  }
+
+  assert {
+    condition     = google_logging_project_exclusion.timing.filter == "resource.type=\"cloud_run_revision\""
+    error_message = "Every Cloud Run log line must be dropped before it is stored."
+  }
+
+  assert {
+    condition     = length(google_cloud_run_domain_mapping.timing) == 0
+    error_message = "No name may be mapped until timing_names is set."
+  }
+}
+
+run "timing_names" {
+  command = plan
+
+  variables {
+    timing_names = true
+  }
+
+  assert {
+    condition = toset([for m in google_cloud_run_domain_mapping.timing : m.name]) == toset([
+      "t-us-west1.miiror.example",
+      "t-us-central1.miiror.example",
+      "t-us-east4.miiror.example",
+      "t-europe-west1.miiror.example",
+      "t-europe-north1.miiror.example",
+      "t-asia-northeast1.miiror.example",
+      "t-asia-southeast1.miiror.example",
+    ])
+    error_message = "The 7 regions with Cloud Run domain mappings must each get t-<region>.<domain>."
+  }
+
+  assert {
+    condition     = alltrue([for region, m in google_cloud_run_domain_mapping.timing : m.location == region && m.spec[0].route_name == "miiror-timing"])
+    error_message = "Each name must point at the service in its own region."
+  }
+
+  # The edge's DNS and the page's policy get the same names, and no others.
+  assert {
+    condition     = strcontains(google_compute_instance.edge.metadata["startup-script"], "\nTIMING_HOSTS=t-asia-northeast1.miiror.example,t-asia-southeast1.miiror.example,t-europe-north1.miiror.example,t-europe-west1.miiror.example,t-us-central1.miiror.example,t-us-east4.miiror.example,t-us-west1.miiror.example\n")
+    error_message = "TIMING_HOSTS must list the mapped names."
+  }
 }

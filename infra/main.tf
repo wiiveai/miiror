@@ -27,6 +27,7 @@ locals {
     "iamcredentials.googleapis.com",
     "iap.googleapis.com",
     "oslogin.googleapis.com",
+    "run.googleapis.com",
     "storage.googleapis.com",
     "sts.googleapis.com",
   ]
