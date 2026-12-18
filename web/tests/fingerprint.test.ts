@@ -31,9 +31,9 @@ const signals: Signals = {
   hdr: true, p3: true, cores: 8, mem: 8, gpu: 'Apple M2', fonts: ['Menlo'], canvas: '1A2B3C4D', touch: false, gpc: false, ref: null,
   benchMs: 22, age: 4, id: '4C72·235A·1172', seed: 1, voices: 0, battery: { level: .5, charging: false }, at: {},
 };
-const company: Readout = { v: 1, ms: 1, network: { owner: 'Example Corp', kind: 'company' }, dns: { provider: 'Example DNS' } };
+const company: Readout = { v: 1, ms: 1, network: { owner: 'Example Corp', kind: 'company' } };
 const fp = (over: Partial<Fingerprint> = {}): Fingerprint => ({ ...EMPTY, ...over });
-const keys = (S: Signals, readout: Readout | null, f: Fingerprint) => reveals(S, readout, f).map((s) => s[0]);
+const keys = (S: Signals, readout: Readout | null, f: Fingerprint, dns?: string) => reveals(S, readout, f, dns).map((s) => s[0]);
 
 describe('the device ID', () => {
   it('shows every component it hashes, in the table', () => {
@@ -249,12 +249,12 @@ describe('the 6 reveals', () => {
   });
   it('use no backup when all 6 qualify', () => {
     const all = fp({ chromium: true, apps: ['Office'], incognito: { quota: 2 ** 30 }, keyboard: 'QWERTY', adBlock: true });
-    expect(keys(signals, company, all)).toEqual(['network owner', 'DNS provider', 'private window', 'installed apps', 'battery', 'speed test']);
+    expect(keys(signals, company, all, 'Example DNS')).toEqual(['network owner', 'DNS provider', 'private window', 'installed apps', 'battery', 'speed test']);
   });
   it('fill the row from the backup pool, in order, when fewer than 6 qualify', () => {
     const pool = fp({ keyboard: 'AZERTY', adBlock: true });
     expect(keys(signals, null, pool)).toEqual(['incognito', 'speed test', 'languages', 'keyboard', 'screen', 'ad blocker']);
-    expect(keys(signals, company, pool)).toEqual(['network owner', 'DNS provider', 'incognito', 'speed test', 'languages', 'keyboard']);
+    expect(keys(signals, company, pool, 'Example DNS')).toEqual(['network owner', 'DNS provider', 'incognito', 'speed test', 'languages', 'keyboard']);
     expect(keys(signals, null, fp())).toEqual(['incognito', 'speed test', 'languages', 'screen', 'privacy control']);
     expect(keys({ ...signals, gpc: undefined, langs: [] }, null, fp())).toEqual(['incognito', 'speed test', 'screen']);
   });
