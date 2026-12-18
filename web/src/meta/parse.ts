@@ -1,4 +1,4 @@
-import { canInflate, listZip, looksLikeZip, readEntry, ZipError } from './zip';
+import { canInflate, listZip, looksLikeZip, readEntry, ZipTooBig } from './zip';
 
 // Reads "Your activity off Meta technologies" from a Meta export: the zip Meta hands out, or the JSON file inside it.
 // Pure: a Blob goes in, a list of businesses comes out. It runs in the worker and in the tests.
@@ -13,7 +13,11 @@ export interface Business {
 
 export interface MetaReport {
   ok: true;
+  /** The businesses with the most events, at most MAX_LISTED of them. */
   businesses: Business[];
+  /** How many businesses the file names. More than `businesses.length` when the list was cut. */
+  total: number;
+  /** Events across every business in the file, listed or not. */
   events: number;
   first: number | null;
   last: number | null;
@@ -26,7 +30,8 @@ export type MetaFailCode =
   | 'bad-zip' // a zip we can't open
   | 'no-entry' // a good zip without the file
   | 'html-export' // the export was asked for as HTML
-  | 'too-big'
+  | 'too-big' // over a size limit, whatever the file claims about itself
+  | 'too-slow' // the page gave up waiting. Set by the page, never by the parser
   | 'no-unzip'; // this browser has no DecompressionStream
 
 export interface MetaFail { ok: false; code: MetaFailCode }
@@ -36,7 +41,17 @@ export type MetaResult = MetaReport | MetaFail;
 export const EXPECTED = 'your_activity_off_meta_technologies.json';
 const ENTRY = /(^|\/)(your_activity_off_meta_technologies|your_off-facebook_activity)\.json$/i;
 const ENTRY_HTML = /(^|\/)(your_activity_off_meta_technologies|your_off-facebook_activity)\.html?$/i;
-const MAX_JSON = 1024 * 1024 * 1024;
+
+// Limits. The file comes from the visitor's disk, but nothing says Meta wrote it, so every size in it is checked.
+// The real file is a few MB. 128 MB of JSON still parses inside a worker's memory on a phone. More is refused.
+export const MAX_JSON = 128 * 1024 * 1024;
+export const MAX_JSON_MB = MAX_JSON / (1024 * 1024);
+/** Rows handed to the page. A file naming a million businesses can't turn into a million table rows. */
+export const MAX_LISTED = 1000;
+/** Characters of a business name that are kept. */
+export const MAX_NAME = 120;
+/** Dates after the year 3000 are not dates. */
+const MAX_SECONDS = 32_503_680_000;
 
 const fail = (code: MetaFailCode): MetaFail => ({ ok: false, code });
 
@@ -64,21 +79,24 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 /** Seconds since 1970, or null. Meta writes seconds. A value too large to be seconds is read as milliseconds. */
 function seconds(v: unknown): number | null {
   if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) return null;
-  return v > 1e11 ? Math.floor(v / 1000) : Math.floor(v);
+  const s = v > 1e11 ? Math.floor(v / 1000) : Math.floor(v);
+  return s > 0 && s <= MAX_SECONDS ? s : null;
 }
 
 /** Turns the parsed JSON into the report, or null when it isn't this file. */
 export function summarize(json: unknown): MetaReport | null {
   let list: unknown;
-  if (Array.isArray(json)) list = json;
+  // A bare list is read only when it has entries to judge it by. "[]" on its own could be any file.
+  if (Array.isArray(json)) list = json.length ? json : undefined;
   else if (isObject(json)) list = Object.entries(json).find(([k, v]) => /^off_facebook_activity/.test(k) && Array.isArray(v))?.[1];
   if (!Array.isArray(list)) return null;
 
   const byName = new Map<string, Business>();
   for (const item of list) {
     if (!isObject(item) || typeof item.name !== 'string' || !Array.isArray(item.events)) continue;
-    const name = fixText(item.name).trim();
+    let name = fixText(item.name).trim();
     if (!name) continue;
+    if (name.length > MAX_NAME) name = `${name.slice(0, MAX_NAME)}…`;
     const b = byName.get(name) ?? { name, events: 0, first: null, last: null };
     for (const ev of item.events) {
       b.events++;
@@ -91,16 +109,15 @@ export function summarize(json: unknown): MetaReport | null {
   }
   if (list.length > 0 && byName.size === 0) return null;
 
-  const businesses = [...byName.values()].sort((a, b) => b.events - a.events || a.name.localeCompare(b.name));
-  const firsts = businesses.flatMap((b) => (b.first === null ? [] : [b.first]));
-  const lasts = businesses.flatMap((b) => (b.last === null ? [] : [b.last]));
-  return {
-    ok: true,
-    businesses,
-    events: businesses.reduce((n, b) => n + b.events, 0),
-    first: firsts.length ? Math.min(...firsts) : null,
-    last: lasts.length ? Math.max(...lasts) : null,
-  };
+  const all = [...byName.values()].sort((a, b) => b.events - a.events || a.name.localeCompare(b.name));
+  // Loops, not Math.min(...list): a spread over a few hundred thousand values overflows the stack.
+  let events = 0, first: number | null = null, last: number | null = null;
+  for (const b of all) {
+    events += b.events;
+    if (b.first !== null && (first === null || b.first < first)) first = b.first;
+    if (b.last !== null && (last === null || b.last > last)) last = b.last;
+  }
+  return { ok: true, businesses: all.slice(0, MAX_LISTED), total: all.length, events, first, last };
 }
 
 function readJson(bytes: Uint8Array): MetaResult {
@@ -118,12 +135,12 @@ async function readZip(file: Blob): Promise<MetaResult> {
     const entries = await listZip(file);
     const entry = entries.find((e) => ENTRY.test(e.name));
     if (!entry) return fail(entries.some((e) => ENTRY_HTML.test(e.name)) ? 'html-export' : 'no-entry');
-    if (entry.size > MAX_JSON) return fail('too-big');
+    if (entry.size > MAX_JSON || entry.compressedSize > MAX_JSON) return fail('too-big');
     if (entry.method === 8 && !canInflate()) return fail('no-unzip');
-    return readJson(await readEntry(file, entry));
+    return readJson(await readEntry(file, entry, MAX_JSON));
   } catch (err) {
-    if (err instanceof ZipError) return fail('bad-zip');
-    throw err;
+    // It began like a zip, so whatever went wrong reading it, it's a zip we can't open.
+    return fail(err instanceof ZipTooBig ? 'too-big' : 'bad-zip');
   }
 }
 

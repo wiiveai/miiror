@@ -1,6 +1,6 @@
 import './meta.css';
 import { el } from '../dom';
-import { FAILS, FILE_TITLE, GUIDE, GUIDE_NOTE, GUIDE_TITLE, WORKER_FAIL } from './copy';
+import { FAILS, FILE_TITLE, GUIDE, GUIDE_NOTE, GUIDE_TITLE, READ_SECONDS, WORKER_FAIL } from './copy';
 import type { MetaReport, MetaResult } from './parse';
 
 // Section 08 path 1: the drop zone, the download guide beside it, and the list of businesses.
@@ -41,15 +41,29 @@ export function mountMeta(drop: HTMLElement): MetaReader {
   const note = el('p', 'fine', 'Your browser reads it. Not 1 byte is uploaded.');
   drop.replaceChildren(prompt, pick, input, note);
 
-  let worker: Worker | null = null, job = 0;
+  let worker: Worker | null = null, job = 0, timer = 0;
+  /** Ends the current read: the wait is over, and with `kill` the worker and whatever it was holding go too. */
+  const stop = (kill = false) => {
+    clearTimeout(timer);
+    if (kill && worker) { worker.terminate(); worker = null; delete box.dataset.ready; }
+  };
   const warm = () => {
     if (worker) return worker;
     const w = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
     w.addEventListener('message', (ev: MessageEvent<{ ready?: true; id?: number; result?: MetaResult }>) => {
       if (ev.data.ready) box.dataset.ready = '1';
-      else if (ev.data.id === job && ev.data.result) show(ev.data.result);
+      else if (ev.data.id === job && ev.data.result) { stop(); show(ev.data.result); }
     });
-    w.addEventListener('error', (ev) => { ev.preventDefault(); if (worker === w) worker = null; w.terminate(); if (box.dataset.state === 'reading') say(WORKER_FAIL); });
+    const broke = (ev: Event) => {
+      ev.preventDefault();
+      w.terminate();
+      if (worker !== w) return;
+      worker = null;
+      clearTimeout(timer);
+      if (box.dataset.state === 'reading') say(WORKER_FAIL);
+    };
+    w.addEventListener('error', broke);
+    w.addEventListener('messageerror', broke);
     return (worker = w);
   };
 
@@ -72,11 +86,11 @@ export function mountMeta(drop: HTMLElement): MetaReader {
     box.dataset.state = 'done';
     const head = el('p', 'metasum');
     if (!r.businesses.length) {
-      head.textContent = 'The file is real, and it lists 0 businesses. Meta has nothing in it for this date range.';
+      head.textContent = 'That\'s the right file, and it lists 0 businesses. There\'s nothing in it for the date range you exported.';
       return out.replaceChildren(head);
     }
     const span = r.first !== null && r.last !== null ? `, from ${day(r.first)} to ${day(r.last)}` : '';
-    head.textContent = `${num(r.businesses.length)} ${r.businesses.length === 1 ? 'business' : 'businesses'} sent Meta ${num(r.events)} ${r.events === 1 ? 'event' : 'events'} about you${span}.`;
+    head.textContent = `${num(r.total)} ${r.total === 1 ? 'business' : 'businesses'} sent Meta ${num(r.events)} ${r.events === 1 ? 'event' : 'events'} about you${span}.`;
 
     const table = el('table', 'metalist'), body = el('tbody');
     const thead = el('thead');
@@ -93,6 +107,11 @@ export function mountMeta(drop: HTMLElement): MetaReader {
       more.addEventListener('click', () => { fill(r.businesses.length); more.remove(); });
       nodes.push(more);
     }
+    if (r.total > r.businesses.length) {
+      const cut = el('p', 'fine');
+      cut.textContent = `The list stops at the ${num(r.businesses.length)} with the most events. The totals above count all ${num(r.total)}.`;
+      nodes.push(cut);
+    }
     nodes.push(el('p', 'fine', 'Counts and dates are Meta\'s own, as written in your file. Read in this tab and held in memory only. Reload and it\'s gone.'));
     out.replaceChildren(...nodes);
   };
@@ -105,9 +124,14 @@ export function mountMeta(drop: HTMLElement): MetaReader {
     const p = el('p', 'fine');
     p.textContent = `Reading “${files[0].name}” in your browser.`;
     out.replaceChildren(p);
+    stop();
     try {
-      warm().postMessage({ id: ++job, files });
+      const id = ++job;
+      warm().postMessage({ id, files });
+      // The worker can't freeze the page, but a hostile file could keep it busy for good. Give it a deadline, then end it.
+      timer = window.setTimeout(() => { if (id === job && box.dataset.state === 'reading') { stop(true); say(FAILS['too-slow']); } }, READ_SECONDS * 1000);
     } catch {
+      stop(true);
       say(WORKER_FAIL);
     }
   };
@@ -119,6 +143,7 @@ export function mountMeta(drop: HTMLElement): MetaReader {
 
   return {
     warm: () => void warm(),
-    wipe() { job++; delete box.dataset.state; out.replaceChildren(); },
+    // A read still running is ended with its worker, so nothing from the file outlives the wipe.
+    wipe() { job++; stop(box.dataset.state === 'reading'); delete box.dataset.state; out.replaceChildren(); },
   };
 }

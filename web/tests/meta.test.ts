@@ -2,7 +2,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { FAILS, GUIDE } from '../src/meta/copy';
-import { EXPECTED, fixText, readExport, readExports, summarize, type MetaFailCode, type MetaReport } from '../src/meta/parse';
+import { EXPECTED, fixText, MAX_JSON, MAX_LISTED, MAX_NAME, readExport, readExports, summarize, type MetaFailCode, type MetaReport } from '../src/meta/parse';
+import { MAX_ENTRIES } from '../src/meta/zip';
 import { makeZip } from './helpers/zip';
 
 const fixture = readFileSync(fileURLToPath(new URL(`../fixtures/meta/${EXPECTED}`, import.meta.url)));
@@ -67,7 +68,7 @@ describe('the Meta export reader', () => {
   });
 
   it('accepts a real file that lists nothing', async () => {
-    expect(await ok(blob('{"off_facebook_activity_v2":[]}'))).toEqual({ ok: true, businesses: [], events: 0, first: null, last: null });
+    expect(await ok(blob('{"off_facebook_activity_v2":[]}'))).toEqual({ ok: true, businesses: [], total: 0, events: 0, first: null, last: null });
   });
 
   it('undoes Meta\'s byte-by-byte escaping and leaves other text alone', () => {
@@ -114,10 +115,98 @@ describe('a wrong or damaged file', () => {
   });
 
   it('has a plain message for every case, and each one says what was expected', () => {
+    expect(Object.keys(FAILS).sort()).toEqual(['bad-json', 'bad-zip', 'html-export', 'no-entry', 'no-unzip', 'not-export', 'too-big', 'too-slow', 'wrong-json']);
     for (const [c, text] of Object.entries(FAILS)) {
       expect(text, c).toContain(EXPECTED);
       expect(text, c).not.toMatch(/—|undefined/);
     }
+  });
+});
+
+describe('a hostile file', () => {
+  const big = MAX_JSON + 1024 * 1024;
+
+  it('stops a zip bomb at the size limit, whatever size the zip claims', async () => {
+    // 129 MB of blank space deflates to about 125 KB. The headers say it holds 2 bytes.
+    const bomb = makeZip([{ name: INNER, data: Buffer.alloc(big, 0x20), claim: 2 }]);
+    expect(bomb.length).toBeLessThan(1024 * 1024);
+    expect(await code(blob(bomb))).toBe('too-big');
+    expect(await code(blob(makeZip([{ name: INNER, data: Buffer.alloc(big, 0x20), claim: 2 }], { zip64: true })))).toBe('too-big');
+  }, 30_000);
+
+  it('refuses an entry that says it is over the limit without reading it', async () => {
+    expect(await code(blob(makeZip([{ name: INNER, data: '{}', claim: big }])))).toBe('too-big');
+    expect(await code(blob(makeZip([{ name: INNER, data: '{}', store: true, claim: 0xfffffffe }])))).toBe('too-big');
+  });
+
+  it('refuses a JSON file over the limit by its size alone', async () => {
+    // A stand-in with the size and the first bytes of a huge file. Nothing else may be read.
+    const huge = { size: big, slice: (a: number, b: number) => blob('{"off_facebook_activity_v2":[').slice(a, b), arrayBuffer: () => { throw new Error('read whole'); } };
+    expect(await code(huge as unknown as Blob)).toBe('too-big');
+  });
+
+  it('refuses a zip that claims more files than a real export has', async () => {
+    const zip = makeZip([{ name: INNER, data: fixture }], { zip64: true });
+    const rec = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x06, 0x06]));
+    zip.writeBigUInt64LE(BigInt(MAX_ENTRIES + 1), rec + 32);
+    expect(await code(blob(zip))).toBe('too-big');
+    zip.writeBigUInt64LE(1n, rec + 32);
+    zip.writeBigUInt64LE(2n ** 40n, rec + 40); // a directory of 1 TB
+    expect(await code(blob(zip))).toBe('too-big');
+  });
+
+  it('reads a zip of thousands of files', async () => {
+    const many = Array.from({ length: 20_000 }, (_, i) => ({ name: `posts/media/${i}.jpg`, data: '', store: true }));
+    expect((await ok(blob(makeZip([...many, { name: INNER, data: fixture }])))).total).toBe(8);
+  });
+
+  it('calls a broken zip64 record a damaged zip', async () => {
+    const zip = makeZip([{ name: INNER, data: fixture }], { zip64: true });
+    const dir = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    zip.writeUInt16LE(4, dir + 46 + INNER.length + 2); // the zip64 field now says it holds 4 bytes, not 24
+    expect(await code(blob(zip))).toBe('bad-zip');
+  });
+
+  it('is not fooled by path tricks: only the file name is matched, and nothing is written anywhere', async () => {
+    expect((await ok(blob(makeZip([{ name: `../../../etc/${EXPECTED}`, data: fixture }])))).total).toBe(8);
+    expect(await code(blob(makeZip([{ name: `${EXPECTED}/../../passwd`, data: fixture }])))).toBe('no-entry');
+    expect(await code(blob(makeZip([{ name: `not_${EXPECTED}`, data: fixture }])))).toBe('no-entry');
+  });
+
+  it('calls JSON nested too deep to parse damaged, and does not crash', async () => {
+    expect(await code(blob('['.repeat(2_000_000)))).toBe('bad-json');
+    expect(await code(blob(`{"off_facebook_activity_v2":${'['.repeat(500_000)}${']'.repeat(500_000)}}`))).toBe('wrong-json');
+  });
+
+  it('hands the page at most MAX_LISTED rows and still counts every business', () => {
+    const r = summarize({ off_facebook_activity_v2: Array.from({ length: 300_000 }, (_, i) => ({ name: `shop-${i}`, events: [{ timestamp: 1_700_000_000 + i }] })) })!;
+    expect(r.businesses).toHaveLength(MAX_LISTED);
+    expect(r.total).toBe(300_000);
+    expect(r.events).toBe(300_000);
+    expect(r.first).toBe(1_700_000_000);
+    expect(r.last).toBe(1_700_299_999);
+  });
+
+  it('cuts a name that is too long to be a name', () => {
+    const r = summarize([{ name: 'x'.repeat(5_000_000), events: [] }])!;
+    expect(r.businesses[0].name).toBe(`${'x'.repeat(MAX_NAME)}…`);
+  });
+
+  it('shows no date for a timestamp that is not a date', () => {
+    for (const timestamp of [1e300, 1e15 * 1000, -5, Number.MAX_VALUE, '1700000000', null]) {
+      expect(summarize([{ name: 'a', events: [{ timestamp }] }])?.businesses[0], String(timestamp)).toEqual({ name: 'a', events: 1, first: null, last: null });
+    }
+  });
+
+  it('does not take an empty list for the file', async () => {
+    expect(await code(blob('[]'))).toBe('wrong-json');
+    expect(await code(blob('{}'))).toBe('wrong-json');
+  });
+
+  it('keeps names as plain strings, markup and all', () => {
+    const name = '<img src=x onerror=alert(1)><script>alert(2)</script>';
+    expect(summarize([{ name, events: [] }])?.businesses[0].name).toBe(name);
+    expect(summarize([{ name: '__proto__', events: [{}] }, { name: 'constructor', events: [] }])?.businesses.map((b) => b.name)).toEqual(['__proto__', 'constructor']);
   });
 });
 

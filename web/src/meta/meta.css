@@ -9,7 +9,7 @@
 .paths .metaguide li{display:list-item;padding:3px 0;border:0}
 .metaguide b{color:var(--fg);font-weight:500}
 .metaguide .fine{overflow-wrap:anywhere}
-.metaout{grid-column:1/-1;min-width:0}
+.metaout{grid-column:1/-1;min-width:0;overflow-wrap:anywhere}
 .metaout:empty{display:none}
 .metasum{color:var(--fg);font-size:1.12rem;font-weight:500}
 .metafail{color:var(--fg);font-size:.97rem;border-left:2px solid var(--fg);padding-left:12px;overflow-wrap:anywhere}

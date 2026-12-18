@@ -11,9 +11,13 @@ export interface ZipEntry {
 }
 
 export class ZipError extends Error {}
+/** A zip that is well formed but asks for more memory than this tab should give it. */
+export class ZipTooBig extends ZipError {}
 
 const EOCD = 0x06054b50, EOCD64 = 0x06064b50, LOCATOR64 = 0x07064b50, CENTRAL = 0x02014b50, LOCAL = 0x04034b50;
-const MAX_DIRECTORY = 256 * 1024 * 1024;
+// The directory is held in memory whole, so it is capped. 100,000 files need about 10 MB of it.
+export const MAX_DIRECTORY = 32 * 1024 * 1024;
+export const MAX_ENTRIES = 250_000;
 
 const view = async (blob: Blob, start: number, end: number): Promise<DataView> => {
   if (start < 0 || end > blob.size || start > end) throw new ZipError('range');
@@ -49,7 +53,7 @@ export async function listZip(blob: Blob): Promise<ZipEntry[]> {
     if (rec.getUint32(0, true) !== EOCD64) throw new ZipError('no zip64 end record');
     count = u64(rec, 32); dirSize = u64(rec, 40); dirOffset = u64(rec, 48);
   }
-  if (dirSize > MAX_DIRECTORY) throw new ZipError('directory too large');
+  if (dirSize > MAX_DIRECTORY || count > MAX_ENTRIES) throw new ZipTooBig('directory too large');
 
   const dir = await view(blob, dirOffset, dirOffset + dirSize);
   const utf8 = new TextDecoder();
@@ -67,6 +71,8 @@ export async function listZip(blob: Blob): Promise<ZipEntry[]> {
       const id = dir.getUint16(e, true), len = dir.getUint16(e + 2, true);
       if (id === 1) {
         let f = e + 4;
+        const need = (size === 0xffffffff ? 8 : 0) + (compressedSize === 0xffffffff ? 8 : 0) + (offset === 0xffffffff ? 8 : 0);
+        if (need > len || f + need > stop) throw new ZipError('bad zip64 field');
         if (size === 0xffffffff) { size = u64(dir, f); f += 8; }
         if (compressedSize === 0xffffffff) { compressedSize = u64(dir, f); f += 8; }
         if (offset === 0xffffffff) offset = u64(dir, f);
@@ -81,9 +87,14 @@ export async function listZip(blob: Blob): Promise<ZipEntry[]> {
 
 export const canInflate = (): boolean => typeof DecompressionStream === 'function';
 
-/** The bytes of one entry, inflated by the browser's own DecompressionStream. */
-export async function readEntry(blob: Blob, entry: ZipEntry): Promise<Uint8Array> {
+/**
+ * The bytes of one entry, inflated by the browser's own DecompressionStream.
+ * The sizes in the directory are whatever the file's author wrote, so they are not trusted:
+ * the output is counted as it arrives and the read stops at `max` bytes. A zip bomb ends there.
+ */
+export async function readEntry(blob: Blob, entry: ZipEntry, max: number): Promise<Uint8Array> {
   if (entry.encrypted) throw new ZipError('encrypted');
+  if (entry.size > max || entry.compressedSize > max) throw new ZipTooBig('entry too large');
   const head = await view(blob, entry.offset, entry.offset + 30);
   if (head.getUint32(0, true) !== LOCAL) throw new ZipError('bad local header');
   const start = entry.offset + 30 + head.getUint16(26, true) + head.getUint16(28, true);
@@ -91,10 +102,28 @@ export async function readEntry(blob: Blob, entry: ZipEntry): Promise<Uint8Array
   const data = blob.slice(start, start + entry.compressedSize);
   if (entry.method === 0) return new Uint8Array(await data.arrayBuffer());
   if (entry.method !== 8) throw new ZipError('method');
+
+  const inflated = data.stream().pipeThrough(new DecompressionStream('deflate-raw') as unknown as ReadableWritablePair<Uint8Array, Uint8Array>);
+  const reader = inflated.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
   try {
-    const inflated = data.stream().pipeThrough(new DecompressionStream('deflate-raw') as unknown as ReadableWritablePair<Uint8Array, Uint8Array>);
-    return new Uint8Array(await new Response(inflated as unknown as BodyInit).arrayBuffer());
-  } catch {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > max) {
+        void reader.cancel().catch(() => {});
+        throw new ZipTooBig('inflates too large');
+      }
+      chunks.push(value);
+    }
+  } catch (err) {
+    if (err instanceof ZipError) throw err;
     throw new ZipError('inflate');
   }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) { out.set(c, at); at += c.byteLength; }
+  return out;
 }
