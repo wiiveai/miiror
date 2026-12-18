@@ -1,0 +1,1 @@
+A made-up tracker snapshot in the shape `jobs/trackers` writes. The dev server answers `/data/trackers/` from here. Every site, company and domain is invented. `gone.example` is on the site list with no file, on purpose.

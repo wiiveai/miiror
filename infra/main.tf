@@ -9,6 +9,12 @@ locals {
   #   datasets/  the location database and the tracker snapshot, written by jobs
   #   releases/  edge binary and web build per commit, written by the deploy workflow
   releases_prefix = "releases/"
+  trackers_prefix = "datasets/trackers/"
+
+  # What GitHub puts in a token's workflow_ref claim for each workflow that
+  # may get a Google token, as it stands on main.
+  deploy_workflow_ref   = "${var.github_repository}/${var.deploy_workflow}@refs/heads/main"
+  trackers_workflow_ref = "${var.github_repository}/${var.trackers_workflow}@refs/heads/main"
 
   # Where the geo-refresh workflow uploads. miiror-deploy copies datasets/ to
   # /opt/miiror/datasets, and the edge reads GEO_DIR=/opt/miiror/datasets/geo.

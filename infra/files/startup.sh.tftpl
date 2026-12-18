@@ -22,6 +22,8 @@ systemctl restart systemd-journald.service
 
 # Every name here is one the edge reads (edge/server/config.go and dns.go).
 # TLS_CERT_FILE and TLS_KEY_FILE are left out on purpose: they turn ACME off.
+# TRACKERS_DIR is outside the release on purpose: the snapshot is refreshed by
+# miiror-deploy and miiror-trackers-sync, not by a deploy of the code.
 # DNS_A and DNS_AAAA are the VM's static public addresses. They turn the
 # authoritative DNS server on, and every name in the zone answers with them.
 # The edge can't learn them from its sockets: GCP hands the VM a private IPv4
@@ -44,6 +46,7 @@ DNS_ZONE=${domain}
 DNS_NS=ns1.${domain},ns2.${domain}
 DNS_A=${ipv4}
 DNS_AAAA=${ipv6}
+TRACKERS_DIR=/opt/miiror/datasets/trackers
 MIIROR_EOF
 chown root:miiror /etc/miiror/edge.env
 chmod 0640 /etc/miiror/edge.env
@@ -106,8 +109,42 @@ OnUnitActiveSec=10min
 WantedBy=timers.target
 MIIROR_EOF
 
+# The tracker snapshot behind section 05. The trackers workflow uploads a new
+# one to the bucket once a week. miiror-deploy runs this script on each deploy,
+# and this timer runs it on the days with no deploy. It checks the copy against
+# the snapshot's list of hashes before it replaces the one being served.
+cat > /usr/local/bin/miiror-trackers-sync <<'MIIROR_EOF'
+${trackers_sync_script}
+MIIROR_EOF
+chmod 0755 /usr/local/bin/miiror-trackers-sync
+
+cat > /etc/systemd/system/miiror-trackers-sync.service <<'MIIROR_EOF'
+[Unit]
+Description=miiror: copy the tracker snapshot from the bucket
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/miiror-trackers-sync
+MIIROR_EOF
+
+cat > /etc/systemd/system/miiror-trackers-sync.timer <<'MIIROR_EOF'
+[Unit]
+Description=miiror: copy the tracker snapshot from the bucket once a day
+
+[Timer]
+OnCalendar=*-*-* 05:40:00 UTC
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+MIIROR_EOF
+
 systemctl daemon-reload
 systemctl enable --now miiror-log-ttl.timer
+systemctl enable --now miiror-trackers-sync.timer
 systemctl enable miiror-edge.service
 # A no-op until the first deploy: the unit has ConditionPathExists.
 systemctl restart miiror-edge.service

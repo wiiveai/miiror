@@ -1,0 +1,25 @@
+{
+ "source": "WhoTracks.me",
+ "version": "2026-11",
+ "licence": "CC BY 4.0",
+ "licenceUrl": "https://creativecommons.org/licenses/by/4.0/",
+ "line": "Tracker data: WhoTracks.me by Ghostery, 2026-11, CC BY 4.0. Company names: WhoTracks.me tracker database, 2022-08-02, CC BY 4.0. miiror joined and trimmed them.",
+ "categories": {
+  "advertising": "Ads",
+  "site_analytics": "Analytics",
+  "social_media": "Social",
+  "audio_video_player": "Video",
+  "cdn": "CDN",
+  "customer_interaction": "Customer chat",
+  "consent": "Consent"
+ },
+ "signals": {
+  "cookie": "A cookie, set or sent back.",
+  "id": "An ID for you in the request address.",
+  "page": "The address of the page you're on."
+ },
+ "collectsAt": 0.1,
+ "geo": {
+  "note": "Looked up from the build machine. Big networks answer from the nearest site, so yours may be closer to you."
+ }
+}

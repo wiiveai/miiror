@@ -42,13 +42,14 @@ describe('hosts', () => {
   const calls = (name: string) => sources.flatMap(([file, text]) =>
     [...text.matchAll(new RegExp(`\\b${name}\\s*\\(([^,)]*)([,)])`, 'g'))].map((m) => `${file} ${m[1].trim()}${m[2] === ',' ? ' +' : ''}`)).sort();
 
-  it('fetches the readout, the trace, the DNS answer, the one-time name and the opt-in rarity count, and nothing else', () => {
+  it('fetches the readout, the trace, the DNS answer, the one-time name, the opt-in rarity count and the tracker snapshot, and nothing else', () => {
     expect(calls('fetch')).toEqual([
       'src/live/api.ts \'/api/trace\' +',
       'src/live/api.ts `/api/dns/${token}` +',
       'src/live/api.ts `https://${token}.d.${location.hostname}/x` +',
       'src/rarity/count.ts \'/api/rarity\' +',
       'src/readout/fetch.ts \'/api/readout\' +',
+      'src/trackers/load.ts `/data/trackers/${name}` +',
     ]);
   });
 
@@ -86,6 +87,13 @@ describe('hosts', () => {
     expect(optin).toMatch(/addEventListener\('click', async \(\) => \{[^}]*\bsend\(/);
     // Nothing in src/rarity can reach the signals, the fingerprint or the accessibility settings.
     for (const file of ['src/rarity/count.ts', 'src/rarity/optin.ts']) expect(text(file)).not.toMatch(/from '\.\.\/(signals|fingerprint|sections|replay|share)/);
+  });
+
+  it('reads the tracker snapshot from one call, always under /data/trackers/, with no cookie and no Referer', () => {
+    const load = sources.find(([file]) => file === 'src/trackers/load.ts')?.[1] ?? '';
+    const calls = load.match(/\bfetch\s*\([^\n]*/g) ?? [];
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatch(/^fetch\(`\/data\/trackers\/\$\{name\}`, \{ credentials: 'omit', referrerPolicy: 'no-referrer' \}\)/);
   });
 
   it('has no other way to send anything', () => {

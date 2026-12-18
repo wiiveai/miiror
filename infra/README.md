@@ -40,7 +40,7 @@ These are off because of rule 2 in `AGENTS.md`: the edge keeps request logs for 
 | Prefix | What | Who writes it |
 |---|---|---|
 | `fonts/` | the licensed font files. Never in this repo | the founder, by hand |
-| `datasets/` | the tracker snapshot, and under `datasets/geo/` the files `edge/geo` reads: the DB-IP Lite city and ASN databases, the Tor, relay and datacenter lists, and `_meta.json` with the day and each file's SHA-256 | `jobs`. The `upload` job of `.github/workflows/geo-refresh.yml` writes `datasets/geo/` every week as `miiror-datasets`, which can create and replace objects under that prefix and can't read, list or touch anything else |
+| `datasets/` | the tracker snapshot under `datasets/trackers/`, and under `datasets/geo/` the files `edge/geo` reads: the DB-IP Lite city and ASN databases, the Tor, relay and datacenter lists, and `_meta.json` with the day and each file's SHA-256 | `jobs`. The trackers workflow uploads `datasets/trackers/` as `miiror-trackers`. The `upload` job of `.github/workflows/geo-refresh.yml` writes `datasets/geo/` every week as `miiror-datasets`, which can create and replace objects under that prefix and can't read, list or touch anything else |
 | `releases/<release id>/` | `edge` and `web.tar.gz`. Deleted after 30 days | the deploy workflow |
 
 A release id is `<commit sha>-<run id>-<run attempt>`. Every attempt gets its own folder, because the deploy account can create objects but can't replace one.
@@ -50,7 +50,7 @@ A release id is `<commit sha>-<run id>-<run attempt>`. Every attempt gets its ow
 `.github/workflows/deploy.yml` runs on a push to `main` that touches `edge`, `web` or `contract`, or by hand.
 
 1. It builds `edge` (static, linux/amd64) and `web`.
-2. It gets a short-lived Google token through Workload Identity Federation. Only `.github/workflows/deploy.yml` of `wiiveai/miiror`, as it stands on `main`, can get one. There is no service account key.
+2. It gets a short-lived Google token through Workload Identity Federation. Only `.github/workflows/deploy.yml` of `wiiveai/miiror`, as it stands on `main`, can get one for the deploy account. There is no service account key.
 3. It takes the SHA-256 of both files and uploads them to `releases/<release id>/`. The deploy account can create objects there and nowhere else.
 4. It runs `sudo miiror-deploy <release id> <edge sha256> <web sha256>` on the VM over SSH through IAP.
 
@@ -63,6 +63,17 @@ On the VM, `miiror-deploy`:
 5. Keeps 3 releases on the VM: the live one, the one before, and 1 more.
 
 Datasets live in `/opt/miiror/datasets`, shared by every release. A rollback does not put old datasets back. The edge reads `datasets/geo` only when it starts, and a deploy is what restarts it, so new geo files go live with the next deploy: run the `deploy` workflow after a `geo-refresh` run. The edge loads a geo file only when it matches its hash in `_meta.json`, and stops using one that is too old (the Tor list after 8 days), so a half-copied or stale folder leaves fields out and never shows wrong ones. The edge starts without the files too, and then leaves `geo`, `network` and `anonymizer` out of the readout.
+
+### The tracker snapshot
+
+Section 05 reads the snapshot `jobs/trackers` builds. It is data, not code, so it travels on its own:
+
+1. `.github/workflows/trackers.yml` builds it once a week and uploads it to `datasets/trackers/` in the bucket. The upload job runs no code from the repo. It gets a token for its own account, `miiror-trackers`, which only `.github/workflows/trackers.yml` on `main` can act as. That account can create, replace, delete and list objects under `datasets/trackers/` and nothing else: it can't deploy, can't reach the VM and can't read the fonts.
+2. The upload job writes `_sha256sums` beside the snapshot: one line per file, its SHA-256 and its name.
+3. On the VM, `miiror-trackers-sync` copies `datasets/trackers/` to a folder beside the live one and checks it against `_sha256sums`. It swaps the copy in only when every listed file is there with its hash, no other file is, and every name is one the edge serves. Anything else, such as a copy made halfway through an upload, exits 65 and the snapshot already on the VM stays. `miiror-deploy` runs it on every deploy, and a snapshot that fails the check does not stop the deploy. `miiror-trackers-sync.timer` runs it once a day, around 05:40 UTC, for the days between.
+4. The edge serves `/opt/miiror/datasets/trackers` at `/data/trackers/` (`TRACKERS_DIR`). It reads from disk on each request, so nothing restarts.
+
+Until the first upload there is no snapshot: the edge answers 404 there and the page names no company. To copy a new snapshot now: `sudo systemctl start miiror-trackers-sync`.
 
 The unit runs as the user `miiror`, not root, with `CAP_NET_RAW` and `CAP_NET_BIND_SERVICE` and no other capability.
 
@@ -91,6 +102,7 @@ The workflow skips itself until the repository variables in step 5 below are set
 | `DNS_NS` | `ns1.<domain>,ns2.<domain>`, the same 2 names as the `nameserver_records` output |
 | `DNS_A` | the `ipv4` output. Setting it turns the DNS server on |
 | `DNS_AAAA` | the `ipv6` output |
+| `TRACKERS_DIR` | `/opt/miiror/datasets/trackers`, copied from `datasets/trackers/` in the bucket by `miiror-deploy` and, once a day, by `miiror-trackers-sync` |
 
 `STATS_TOKEN`, the bearer token for `GET /api/stats`, is not in `edge.env`. The startup script makes it on the VM, once, in `/etc/miiror/stats.env` (root and `miiror` can read it), and the unit loads that file too. It is never in the repo, the OpenTofu state or the instance metadata. Read it with `sudo cat /etc/miiror/stats.env`. To replace it: delete the file, run `sudo google_metadata_script_runner startup`, then `sudo systemctl restart miiror-edge`.
 
@@ -162,11 +174,11 @@ The apply turns on the APIs it needs. If it fails on an API that was enabled sec
 
 ### 5. Set the repository variables
 
-`tofu output github_variables` prints 7 values. Set each as a repository variable (Settings, Secrets and variables, Actions, Variables). None is a secret.
+`tofu output github_variables` prints 8 values. Set each as a repository variable (Settings, Secrets and variables, Actions, Variables). None is a secret.
 
-`GCP_PROJECT_ID`, `GCP_ZONE`, `GCP_BUCKET`, `GCP_DEPLOY_SERVICE_ACCOUNT`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DATASETS_SERVICE_ACCOUNT`, `GCP_DATASETS_WORKLOAD_IDENTITY_PROVIDER`
+`GCP_PROJECT_ID`, `GCP_ZONE`, `GCP_BUCKET`, `GCP_DEPLOY_SERVICE_ACCOUNT`, `GCP_TRACKERS_SERVICE_ACCOUNT`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DATASETS_SERVICE_ACCOUNT`, `GCP_DATASETS_WORKLOAD_IDENTITY_PROVIDER`
 
-The last 2 are for `geo-refresh`. Until they are set, its upload job is skipped and the files stay a workflow artifact.
+`GCP_DATASETS_SERVICE_ACCOUNT` and `GCP_DATASETS_WORKLOAD_IDENTITY_PROVIDER` are for `geo-refresh`. Until they are set, its upload job is skipped and the files stay a workflow artifact.
 
 ### 6. Upload the fonts
 
@@ -249,5 +261,6 @@ tofu test
 bash tests/static_checks.sh   # no load balancer or CDN, no IAM grant beyond the 9 listed, no logs, no key, the unit keeps what the SYN capture needs
 bash tests/deploy_test.sh     # miiror-deploy: hashes, health check, rollback
 bash tests/log_ttl_test.sh    # miiror-log-ttl: prunes while the edge is down
+bash tests/trackers_sync_test.sh   # miiror-trackers-sync: copies the snapshot, waits for a deploy, touches nothing else
 shellcheck files/*.sh tests/*.sh
 ```
