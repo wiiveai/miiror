@@ -38,10 +38,15 @@ describe('hosts', () => {
     expect(refs.filter((r) => !/^(\/(?!\/)|data:)/.test(r))).toEqual([]);
   });
 
-  it('makes its one request in one place, to a same-origin path', () => {
-    const callers = sources.filter(([, text]) => /\bfetch\s*\(/.test(text)).map(([file]) => file);
-    expect(callers).toEqual(['src/readout/fetch.ts']);
-    expect(sources.find(([file]) => file === 'src/readout/fetch.ts')?.[1]).toMatch(/fetch\('\/api\/readout'/);
+  it('makes its requests in 2 places, each to a same-origin path', () => {
+    const callers = sources.filter(([, text]) => /\bfetch\s*\(/.test(text)).map(([file]) => file).sort();
+    expect(callers).toEqual(['src/readout/fetch.ts', 'src/trackers/load.ts']);
+    const src = (name: string) => sources.find(([file]) => file === name)?.[1] ?? '';
+    expect(src('src/readout/fetch.ts')).toMatch(/fetch\('\/api\/readout'/);
+    // Section 05 reads the tracker snapshot. One call, always under /data/trackers/, with no cookie and no Referer.
+    const calls = src('src/trackers/load.ts').match(/\bfetch\s*\([^\n]*/g) ?? [];
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatch(/^fetch\(`\/data\/trackers\/\$\{name\}`, \{ credentials: 'omit', referrerPolicy: 'no-referrer' \}\)/);
   });
 
   it('has no other way to send anything', () => {
