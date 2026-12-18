@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -260,16 +261,72 @@ func TestLookupNamesTheResolver(t *testing.T) {
 		t.Fatalf("result = %d %+v", code, r)
 	}
 
-	// 60 seconds later it is gone.
-	f.clock.add(SightingTTL + time.Second)
-	if code, _ := getResult(t, f, tok); code != http.StatusNoContent {
-		t.Fatalf("after 60 s: %d, want 204", code)
+	// The label is good for one read. The entry that stays behind holds
+	// no address.
+	if code, _ := getResult(t, f, tok); code != http.StatusNotFound {
+		t.Fatalf("second read: %d, want 404", code)
+	}
+	if _, ok := f.Resolver(tok); ok {
+		t.Fatal("the address was kept after it was read")
 	}
 	f.mu.Lock()
+	kept := f.seen[tok].addr
+	f.mu.Unlock()
+	if kept.IsValid() {
+		t.Fatalf("the table still holds %v", kept)
+	}
+	// And for one sighting: a later lookup of the same name, which is
+	// what a resolver's retry or the AAAA question is, records nothing.
+	ask(t, f, "tcp", name, dnsmessage.TypeAAAA)
+	if code, _ := getResult(t, f, tok); code != http.StatusNotFound {
+		t.Fatalf("read after a second lookup: %d, want 404", code)
+	}
+}
+
+// An unread sighting is gone after 60 seconds, and so is its label.
+func TestSightingExpires(t *testing.T) {
+	f := start(t, nil)
+	tok := f.Token()
+	ask(t, f, "udp", tok+".d.miiror.com.", dnsmessage.TypeA)
+	if _, ok := f.Resolver(tok); !ok {
+		t.Fatal("not recorded")
+	}
+	f.clock.add(SightingTTL + time.Second)
+	if _, ok := f.Resolver(tok); ok {
+		t.Fatal("still readable after 60 s")
+	}
+	if code, _ := getResult(t, f, tok); code != http.StatusNotFound {
+		t.Fatalf("after 60 s: %d, want 404", code)
+	}
+	// The label can't be recorded a second time either.
+	ask(t, f, "udp", tok+".d.miiror.com.", dnsmessage.TypeA)
+	f.mu.Lock()
+	f.sweepLocked(f.clock.now())
 	n := len(f.seen)
 	f.mu.Unlock()
 	if n != 0 {
 		t.Fatalf("%d sightings kept past 60 s", n)
+	}
+}
+
+// The table is bounded, and a full table costs a packet nothing.
+func TestSightingTableIsBounded(t *testing.T) {
+	f := start(t, nil)
+	f.mu.Lock()
+	for i := 0; i < maxSightings; i++ {
+		f.seen[strconv.Itoa(i)] = sighting{netip.MustParseAddr("192.0.2.1"), f.clock.now()}
+	}
+	f.mu.Unlock()
+	tok := f.Token()
+	f.see(tok, netip.MustParseAddr("192.0.2.2"))
+	f.mu.Lock()
+	n := len(f.seen)
+	f.mu.Unlock()
+	if n != maxSightings {
+		t.Fatalf("table holds %d, want %d", n, maxSightings)
+	}
+	if _, ok := f.Resolver(tok); ok {
+		t.Fatal("recorded into a full table")
 	}
 }
 
@@ -308,7 +365,7 @@ func TestOnlyIssuedLabelsAreRecorded(t *testing.T) {
 			t.Errorf("GET /api/dns/%s = %d, want 404", label, rec.Code)
 		}
 	}
-	// A label is only good for a few minutes after the readout.
+	// A label is only good for a minute after the readout.
 	f.clock.add(tokenTTL + time.Second)
 	ask(t, f, "udp", tok+".d.miiror.com.", dnsmessage.TypeA)
 	f.mu.Lock()
@@ -320,10 +377,18 @@ func TestOnlyIssuedLabelsAreRecorded(t *testing.T) {
 
 func TestResultMethods(t *testing.T) {
 	f := start(t, nil)
-	rec := httptest.NewRecorder()
-	f.ServeHTTP(rec, httptest.NewRequest("POST", "/api/dns/"+f.Token(), nil))
-	if rec.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("POST = %d", rec.Code)
+	// HEAD would use the label up and show nothing for it.
+	for _, method := range []string{"POST", "HEAD"} {
+		tok := f.Token()
+		f.see(tok, netip.MustParseAddr("192.0.2.1"))
+		rec := httptest.NewRecorder()
+		f.ServeHTTP(rec, httptest.NewRequest(method, "/api/dns/"+tok, nil))
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("%s = %d", method, rec.Code)
+		}
+		if _, ok := f.Resolver(tok); !ok {
+			t.Fatalf("%s used the label up", method)
+		}
 	}
 }
 
@@ -389,36 +454,92 @@ func TestMask(t *testing.T) {
 func TestResponseRateLimit(t *testing.T) {
 	f := start(t, func(c *Config) { c.Rate, c.Burst = 0.001, 5 })
 	q := query("miiror.com.", dnsmessage.TypeNS, true)
-	full, slipped := 0, 0
-	for i := 0; i < 30; i++ {
-		m, n := exchange(t, "udp", f.addr, q)
+	me := netip.MustParseAddr("127.0.0.1")
+	full, slipped, dropped := 0, 0, 0
+	for i := 0; i < 31; i++ {
+		out := f.handle(q, me, true)
+		if out == nil {
+			dropped++
+			continue
+		}
+		var m dnsmessage.Message
+		if err := m.Unpack(out); err != nil {
+			t.Fatal(err)
+		}
 		switch {
 		case !m.Truncated && len(m.Answers) == 2:
 			full++
-		case m.Truncated && len(m.Answers)+len(m.Authorities) == 0 && n <= len(q):
+		case m.Truncated && len(m.Answers)+len(m.Authorities) == 0 && len(out) <= len(q):
 			slipped++
 		default:
-			t.Fatalf("query %d: %d bytes, %+v", i, n, m)
+			t.Fatalf("query %d: %d bytes, %+v", i, len(out), m)
 		}
 	}
-	if full != 5 || slipped != 25 {
-		t.Fatalf("full = %d, slipped = %d, want 5 and 25", full, slipped)
+	// Over the limit, every second packet gets the truncated bit and the
+	// others get nothing.
+	if full != 5 || slipped != 13 || dropped != 13 {
+		t.Fatalf("full = %d, slipped = %d, dropped = %d, want 5, 13 and 13", full, slipped, dropped)
+	}
+	// On the wire: the next packet over the limit is one that is answered.
+	if m, n := exchange(t, "udp", f.addr, q); !m.Truncated || len(m.Answers) != 0 || n > len(q) {
+		t.Fatalf("udp while limited: %d bytes, %+v", n, m)
 	}
 	if m := ask(t, f, "tcp", "miiror.com.", dnsmessage.TypeNS); len(m.Answers) != 2 {
 		t.Fatalf("tcp while limited: %+v", m)
 	}
 	// The limit is per network: a neighbour in the /24 is limited too,
 	// another network is not.
-	if f.handle(q, netip.MustParseAddr("127.0.0.200"), true)[2]&0x02 == 0 {
+	limited := func(addr string) bool {
+		a, b := f.handle(q, netip.MustParseAddr(addr), true), f.handle(q, netip.MustParseAddr(addr), true)
+		return (a == nil || a[2]&0x02 != 0) && (b == nil || b[2]&0x02 != 0)
+	}
+	if !limited("127.0.0.200") {
 		t.Error("a neighbour in the same /24 was not limited")
 	}
-	if f.handle(q, netip.MustParseAddr("192.0.2.1"), true)[2]&0x02 != 0 {
+	if limited("192.0.2.1") {
 		t.Error("another network was limited")
 	}
 	// And it refills.
 	f.clock.add(2000 * time.Second)
 	if m, _ := exchange(t, "udp", f.addr, q); m.Truncated {
 		t.Error("still limited after the bucket refilled")
+	}
+}
+
+// A flood of forged sources fills the limiter's table. That must not
+// reset anyone's limit, and a source the table has no room for is treated
+// as over the limit, not as unlimited.
+func TestLimiterFullTableFailsClosed(t *testing.T) {
+	l := newLimiter(1, 2)
+	now := time.Now()
+	victim := netip.MustParseAddr("203.0.113.9")
+	for l.allow(victim, now) == verdictAnswer {
+	}
+	for i := 0; len(l.buckets) < maxBuckets; i++ {
+		a := netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)})
+		l.allow(netip.PrefixFrom(a, 24).Masked().Addr(), now)
+		l.allow(a, now)
+		i += 255
+	}
+	if got := l.allow(victim, now); got == verdictAnswer {
+		t.Fatal("the flood reset the victim's limit")
+	}
+	answered := 0
+	for i := 0; i < 100; i++ {
+		if l.allow(netip.AddrFrom4([4]byte{198, 51, byte(i), 1}), now) == verdictAnswer {
+			answered++
+		}
+	}
+	if answered != 0 {
+		t.Fatalf("%d untracked sources got full answers from a full table", answered)
+	}
+	if len(l.buckets) > maxBuckets {
+		t.Fatalf("table grew to %d", len(l.buckets))
+	}
+	// Buckets refill in seconds, so the table makes room by itself.
+	later := now.Add(5 * time.Second)
+	if l.allow(netip.MustParseAddr("198.51.100.1"), later) != verdictAnswer {
+		t.Fatal("no room after the flood ended")
 	}
 }
 
@@ -429,7 +550,7 @@ func TestLimiterForgetsQuietSources(t *testing.T) {
 		l.allow(netip.MustParseAddr("192.0.2.1"), now)
 	}
 	l.allow(netip.MustParseAddr("2001:db8:0:1::1"), now)
-	if l.allow(netip.MustParseAddr("192.0.2.99"), now) {
+	if l.allow(netip.MustParseAddr("192.0.2.99"), now) == verdictAnswer {
 		t.Fatal("not limited")
 	}
 	l.sweep(now.Add(time.Minute))

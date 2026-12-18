@@ -93,10 +93,17 @@ type result struct {
 
 // ServeHTTP answers GET /api/dns/<token>. It waits a few seconds for the
 // lookup to arrive, then answers 200 with the provider, or 204 when no
-// resolver has asked yet. A token this process didn't issue is a 404.
+// resolver has asked yet. A token this process didn't issue, one that has
+// expired and one that has already been read are all a 404.
+//
+// The token is the only credential. It is 64 random bits and a 64-bit
+// signature, sent to one visitor over TLS, so nobody else can ask for
+// that visitor's result by guessing. The visitor's resolver and network do
+// see the label in the DNS question, and what they could read with it is
+// the resolver's own masked address.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
@@ -111,7 +118,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		if addr, ok := s.Resolver(tok); ok {
+		addr, ok, used := s.take(tok)
+		if used {
+			http.NotFound(w, r)
+			return
+		}
+		if ok {
 			out := result{ResolverMasked: Mask(addr)}
 			if h := s.lookup.Load(); h != nil {
 				out.Provider = Provider(h, addr)

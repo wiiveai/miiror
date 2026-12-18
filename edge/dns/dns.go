@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/netip"
 	"strings"
@@ -37,7 +38,11 @@ const (
 	// for a one-time label.
 	SightingTTL = 60 * time.Second
 	// tokenTTL is how long after the readout a label is still accepted.
-	tokenTTL = 5 * time.Minute
+	// The page looks its name up as soon as the readout arrives, so a
+	// minute is plenty. It must not be longer than SightingTTL: a label's
+	// table entry then outlives the label, which is what makes a label
+	// good for one sighting and one read.
+	tokenTTL = SightingTTL
 	// maxSightings bounds the memory a flood of readouts can take.
 	maxSightings = 100_000
 
@@ -48,6 +53,8 @@ const (
 
 	maxUDPPayload = 1232 // the size that fits one packet on any path
 	maxTCPConns   = 128
+	maxTCPPerNet  = 16   // of those, from one /24 or /56
+	maxTCPQuery   = 1024 // bytes: no question for this zone is longer
 	tcpIdle       = 5 * time.Second
 	tcpQueries    = 16 // per connection
 
@@ -73,7 +80,7 @@ type Config struct {
 }
 
 type sighting struct {
-	addr netip.Addr
+	addr netip.Addr // the zero Addr once it has been read
 	at   time.Time
 }
 
@@ -89,6 +96,7 @@ type Server struct {
 	key    [32]byte
 	rrl    *limiter
 	lookup atomic.Pointer[asnHolder]
+	panics atomic.Int64
 
 	// Wait is how long GET /api/dns/<token> holds on for the lookup.
 	Wait time.Duration
@@ -102,6 +110,19 @@ type Server struct {
 
 func fqdn(s string) string {
 	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s), ".")) + "."
+}
+
+// lower folds A to Z and nothing else, byte for byte, the way DNS compares
+// names. strings.ToLower would also fold letters outside ASCII, some of
+// them to ASCII ones, and change the length of the name while doing it.
+func lower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
 }
 
 // New checks the configuration and returns a server that is not yet
@@ -195,7 +216,9 @@ func (s *Server) valid(tok string) bool {
 	return age > -time.Minute && age < tokenTTL
 }
 
-// see records the first resolver that asked for a label.
+// see records the first resolver that asked for a label. A label is
+// recorded once: its entry stays, read or not, until after the label
+// itself has expired.
 func (s *Server) see(tok string, addr netip.Addr) {
 	if !s.valid(tok) {
 		return
@@ -203,29 +226,48 @@ func (s *Server) see(tok string, addr netip.Addr) {
 	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if old, ok := s.seen[tok]; ok && now.Sub(old.at) < SightingTTL {
+	if _, ok := s.seen[tok]; ok {
 		return
 	}
+	// A full table is not swept here: that would be a walk over 100,000
+	// entries for every packet. The timer in Serve makes room.
 	if len(s.seen) >= maxSightings {
-		s.sweepLocked(now)
-		if len(s.seen) >= maxSightings {
-			return
-		}
+		return
 	}
 	s.seen[tok] = sighting{addr.Unmap().WithZone(""), now}
 }
 
 // Resolver returns the address that asked for tok, if one did in the last
-// 60 seconds.
+// 60 seconds and nobody has read it yet. It doesn't use the label up.
 func (s *Server) Resolver(tok string) (netip.Addr, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	got, ok := s.seen[tok]
-	if !ok || s.now().Sub(got.at) >= SightingTTL {
-		delete(s.seen, tok)
+	if !ok || !got.addr.IsValid() || s.now().Sub(got.at) >= SightingTTL {
 		return netip.Addr{}, false
 	}
 	return got.addr, true
+}
+
+// take is Resolver for the one reader a label gets: it hands the address
+// over and forgets it. used is true when it was handed over before. The
+// emptied entry stays until the label has expired, so a second lookup of
+// the same name is not recorded.
+func (s *Server) take(tok string) (addr netip.Addr, ok, used bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	got, found := s.seen[tok]
+	if !found {
+		return netip.Addr{}, false, false
+	}
+	if !got.addr.IsValid() {
+		return netip.Addr{}, false, true
+	}
+	if s.now().Sub(got.at) >= SightingTTL {
+		return netip.Addr{}, false, false
+	}
+	s.seen[tok] = sighting{at: got.at}
+	return got.addr, true, false
 }
 
 func (s *Server) sweepLocked(now time.Time) {
@@ -344,7 +386,7 @@ func (s *Server) handle(req []byte, src netip.Addr, udp bool) []byte {
 	resp := dnsmessage.Message{Header: dnsmessage.Header{
 		ID: h.ID, Response: true, OpCode: h.OpCode, RecursionDesired: h.RecursionDesired,
 	}}
-	limit, edns := 512, false
+	limit, edns, badvers, drop := 512, false, false, false
 	func() {
 		if h.OpCode != 0 {
 			resp.RCode = dnsmessage.RCodeNotImplemented
@@ -356,6 +398,13 @@ func (s *Server) handle(req []byte, src netip.Addr, udp bool) []byte {
 			return
 		}
 		q := qs[0]
+		// A question that takes more room unpacked than the whole packet
+		// has was built with compression pointers, to get back more bytes
+		// than were sent. No resolver writes one.
+		if udp && len(req) < 12+len(q.Name.String())+1+4 {
+			drop = true
+			return
+		}
 		resp.Questions = qs
 		if p.SkipAllAnswers() != nil || p.SkipAllAuthorities() != nil {
 			resp.RCode = dnsmessage.RCodeFormatError
@@ -373,11 +422,15 @@ func (s *Server) handle(req []byte, src netip.Addr, udp bool) []byte {
 			if ah.Type == dnsmessage.TypeOPT {
 				edns = true
 				limit = min(max(int(ah.Class), 512), maxUDPPayload)
+				badvers = badvers || ah.TTL>>16&0xff != 0
 			}
+		}
+		if badvers {
+			return // answered below: this server speaks EDNS version 0 only
 		}
 		// Resolvers mix the case of a name to make answers harder to
 		// forge. Match in lowercase, answer with the name as it was asked.
-		rcode, answers, ours := s.answer(q, strings.ToLower(q.Name.String()), src)
+		rcode, answers, ours := s.answer(q, lower(q.Name.String()), src)
 		resp.RCode = rcode
 		resp.Authoritative = ours
 		resp.Answers = answers
@@ -393,18 +446,34 @@ func (s *Server) handle(req []byte, src netip.Addr, udp bool) []byte {
 			}}
 		}
 	}()
+	if drop {
+		return nil
+	}
 	if edns {
 		var oh dnsmessage.ResourceHeader
-		oh.SetEDNS0(maxUDPPayload, 0, false)
+		ext := dnsmessage.RCode(0)
+		if badvers {
+			ext = 16 // BADVERS: the low 4 bits, in the header, are 0
+		}
+		oh.SetEDNS0(maxUDPPayload, ext, false)
 		resp.Additionals = []dnsmessage.Resource{{Header: oh, Body: &dnsmessage.OPTResource{}}}
 	}
 	if !udp {
 		limit = 65535
 	}
-	// Response rate limiting. A source over its limit gets the question
-	// back with the truncated bit and no records: nothing to amplify, and
-	// a real resolver retries over TCP, which a forged source can't do.
-	slip := udp && !s.rrl.allow(src, s.now())
+	// Response rate limiting. A source over its limit gets, for one packet,
+	// its question back with the truncated bit and no records, and for the
+	// next packet nothing: nothing to amplify, and a real resolver retries
+	// over TCP, which a forged source can't do.
+	slip := false
+	if udp {
+		switch s.rrl.allow(src, s.now()) {
+		case verdictDrop:
+			return nil
+		case verdictSlip:
+			slip = true
+		}
+	}
 	var out []byte
 	if !slip {
 		out, err = resp.Pack()
@@ -419,7 +488,25 @@ func (s *Server) handle(req []byte, src netip.Addr, udp bool) []byte {
 			return nil
 		}
 	}
+	// Only a real answer from the zone may be bigger than its question.
+	if udp && len(out) > len(req) && !(resp.Authoritative && !resp.Truncated) {
+		return nil
+	}
 	return out
+}
+
+// safeHandle is handle for the listeners. The edge is one process: a bug
+// in packet handling must cost one answer, not the HTTPS listener too.
+func (s *Server) safeHandle(req []byte, src netip.Addr, udp bool) (out []byte) {
+	defer func() {
+		if recover() != nil {
+			out = nil
+			if s.panics.Add(1) == 1 {
+				log.Print("dns: a packet made the handler panic. It was dropped. This is logged once.")
+			}
+		}
+	}()
+	return s.handle(req, src, udp)
 }
 
 // Serve answers on both sockets until ctx ends.
@@ -438,7 +525,8 @@ func (s *Server) Serve(ctx context.Context, udp *net.UDPConn, tcp net.Listener) 
 			select {
 			case <-ctx.Done():
 				return
-			case now := <-t.C:
+			case <-t.C:
+				now := s.now()
 				s.mu.Lock()
 				s.sweepLocked(now)
 				s.mu.Unlock()
@@ -471,7 +559,7 @@ func (s *Server) serveUDP(c *net.UDPConn) error {
 		if from.Port() < 1024 {
 			continue
 		}
-		if out := s.handle(buf[:n], from.Addr().Unmap(), true); out != nil {
+		if out := s.safeHandle(buf[:n], from.Addr().Unmap(), true); out != nil {
 			c.WriteToUDPAddrPort(out, from)
 		}
 	}
@@ -479,6 +567,10 @@ func (s *Server) serveUDP(c *net.UDPConn) error {
 
 func (s *Server) serveTCP(ctx context.Context, ln net.Listener) error {
 	slots := make(chan struct{}, maxTCPConns)
+	// TCP is where a rate-limited resolver is sent, so one network must
+	// not be able to hold every slot by opening connections and waiting.
+	var mu sync.Mutex
+	perNet := map[netip.Prefix]int{}
 	for {
 		c, err := ln.Accept()
 		if err != nil {
@@ -488,40 +580,59 @@ func (s *Server) serveTCP(ctx context.Context, ln net.Listener) error {
 			time.Sleep(10 * time.Millisecond)
 			continue
 		}
-		select {
-		case slots <- struct{}{}:
-		default:
+		ap, err := netip.ParseAddrPort(c.RemoteAddr().String())
+		if err != nil {
+			c.Close()
+			continue
+		}
+		src := ap.Addr().Unmap().WithZone("")
+		key := network(src)
+		mu.Lock()
+		ok := perNet[key] < maxTCPPerNet
+		if ok {
+			select {
+			case slots <- struct{}{}:
+				perNet[key]++
+			default:
+				ok = false
+			}
+		}
+		mu.Unlock()
+		if !ok {
 			c.Close() // full: a resolver will try again
 			continue
 		}
 		go func() {
-			defer func() { c.Close(); <-slots }()
-			s.serveConn(c)
+			defer func() {
+				c.Close()
+				mu.Lock()
+				if perNet[key]--; perNet[key] <= 0 {
+					delete(perNet, key)
+				}
+				mu.Unlock()
+				<-slots
+			}()
+			s.serveConn(c, src)
 		}()
 	}
 }
 
-func (s *Server) serveConn(c net.Conn) {
-	ap, err := netip.ParseAddrPort(c.RemoteAddr().String())
-	if err != nil {
-		return
-	}
+func (s *Server) serveConn(c net.Conn, src netip.Addr) {
 	var size [2]byte
-	buf := make([]byte, 0, 512)
+	buf := make([]byte, maxTCPQuery)
 	for i := 0; i < tcpQueries; i++ {
 		c.SetDeadline(time.Now().Add(tcpIdle))
 		if _, err := io.ReadFull(c, size[:]); err != nil {
 			return
 		}
 		n := int(binary.BigEndian.Uint16(size[:]))
-		if n < 12 || n > 1024 { // no question for this zone is longer
+		if n < 12 || n > maxTCPQuery {
 			return
 		}
-		buf = buf[:n]
-		if _, err := io.ReadFull(c, buf); err != nil {
+		if _, err := io.ReadFull(c, buf[:n]); err != nil {
 			return
 		}
-		out := s.handle(buf, ap.Addr().Unmap(), false)
+		out := s.safeHandle(buf[:n], src, false)
 		if out == nil {
 			return
 		}

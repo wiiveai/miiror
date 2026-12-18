@@ -108,6 +108,10 @@ func TestDNSProviderEndToEnd(t *testing.T) {
 	if res.Header.Get("Cache-Control") != "no-store" {
 		t.Error("result is cacheable")
 	}
+	// One read per token.
+	if res, _ := get(t, c, e.url+"/api/dns/"+tok, nil); res.StatusCode != http.StatusNotFound {
+		t.Fatalf("second read: %d, want 404", res.StatusCode)
+	}
 
 	// The one-time name itself answers with nothing, whatever the path.
 	req, _ := http.NewRequest("GET", e.url+"/x", nil)

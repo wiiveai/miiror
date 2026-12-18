@@ -121,22 +121,39 @@ func (c *Config) startDNS(ctx context.Context, gate *certGate) error {
 }
 
 // watchASN loads the network table and loads it again when the file
-// changes, so the job that refreshes it needs no restart.
+// changes, so the job that refreshes it needs no restart. A problem is
+// logged when it starts and when it changes, not every time round.
 func watchASN(ctx context.Context, srv *dns.Server, path string) {
 	var loaded time.Time
+	said := ""
 	for {
-		if st, err := os.Stat(path); err != nil {
-			log.Printf("dns: network table: %v", err)
-		} else if !st.ModTime().Equal(loaded) {
-			if f, err := os.Open(path); err == nil {
-				t, err := dns.LoadASNTable(f)
-				f.Close()
-				if err != nil {
-					log.Printf("dns: network table: %v", err)
-				} else {
-					srv.SetLookup(t)
-					loaded = st.ModTime()
-				}
+		err := func() error {
+			st, err := os.Stat(path)
+			if err != nil || st.ModTime().Equal(loaded) {
+				return err
+			}
+			f, err := os.Open(path)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			t, err := dns.LoadASNTable(f)
+			if err != nil {
+				return err
+			}
+			srv.SetLookup(t)
+			loaded = st.ModTime()
+			return nil
+		}()
+		msg := ""
+		if err != nil {
+			msg = err.Error()
+		}
+		if msg != said {
+			if said = msg; msg != "" {
+				log.Printf("dns: network table: %s. No provider is named until it loads.", msg)
+			} else {
+				log.Printf("dns: network table loaded")
 			}
 		}
 		select {

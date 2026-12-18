@@ -76,8 +76,12 @@ Section 03's "[Provider] sees every site you visit" needs to know which resolver
 
 1. The readout carries `dns.token`, a random label signed with a key that exists only in the running process.
 2. The page fetches `https://<token>.d.miiror.com/x`. The browser asks its resolver for the name, and the resolver asks this server. The fetch itself gets an empty 204.
-3. The server notes the address the question came from against that label, in memory, for 60 seconds. It is never written to the log or anywhere else. Labels the process didn't issue in the last 5 minutes are answered and not noted.
-4. `GET /api/dns/<token>` waits up to 3 seconds for the lookup, then returns `{"provider": "...", "resolverMasked": "203.0.113.x"}`, or 204 if no resolver has asked. An unknown token is a 404.
+3. The server notes the address the question came from against that label, in memory, for 60 seconds. It is never written to the log or anywhere else. Labels the process didn't issue in the last 60 seconds are answered and not noted. A label is noted once: a second question for the same name changes nothing.
+4. `GET /api/dns/<token>` waits up to 3 seconds for the lookup, then returns `{"provider": "...", "resolverMasked": "203.0.113.x"}`, or 204 if no resolver has asked. The first 200 uses the token up and the server drops the address then. A token that is unknown, older than 60 seconds or already read is a 404.
+
+The token is the only thing that guards the result. There is no cookie and no check of the caller's address: a phone can move between Wi-Fi and mobile data between the readout and the result. The token is 64 random bits plus a 64-bit signature, made new for every readout and sent over TLS to that visitor only, so it can't be guessed. The visitor's own resolver and network see the label in the DNS question. With it they could read one thing, once: the resolver's masked address, which is their own.
+
+The table of noted lookups holds at most 100,000 entries. When it is full, new lookups are answered and not noted until entries expire.
 
 `provider` comes from the network number of the resolver's address in `ASN_FILE`: AS13335 is Cloudflare, AS15169 Google, AS19281 Quad9, AS36692 OpenDNS, AS34939 NextDNS. Any other network is named by its owner in that file, which for most visitors is their ISP. An address the file doesn't have gets no `provider`.
 
@@ -85,10 +89,36 @@ The zone itself is small: SOA, NS and CAA at the apex, A and AAAA for the apex, 
 
 So that the server can't be aimed at someone else:
 
-- Response rate limiting is always on: 20 UDP responses a second, 40 in a burst, per source /24 (IPv4) or /56 (IPv6). Over that, the source gets its own question back with the truncated bit and no records. That is never bigger than what was sent, and a real resolver retries over TCP.
-- `ANY`, `AXFR` and `IXFR` are refused, as is any name outside the zone. It never recurses.
-- A UDP answer is at most 1232 bytes, or 512 without EDNS. Packets that are themselves answers, or come from a source port below 1024, are dropped.
-- TCP takes 128 connections at a time, 16 questions each, 5 seconds idle.
+- Response rate limiting is always on: 20 UDP responses a second, 40 in a burst, per source /24 (IPv4) or /56 (IPv6). Over that, every second packet gets its own question back with the truncated bit and no records, and the others get nothing. A real resolver retries over TCP.
+- The limiter tracks at most 50,000 networks. When the table is full, a network it has no room for is treated as over its limit. It is never emptied to make room: that would give every source a fresh burst.
+- Over UDP, only a real answer from the zone is ever bigger than the question. A refusal, an error and a truncated reply are at most the size of what was sent, or are not sent.
+- `ANY`, `AXFR` and `IXFR` are refused, as is any name outside the zone. It never recurses and never sets the "recursion available" bit.
+- A UDP answer is at most 1232 bytes, or 512 without EDNS. A bigger one is sent empty with the truncated bit. Packets that are themselves answers, or come from a source port below 1024, are dropped.
+- TCP takes 128 connections at a time and 16 of them from one /24 or /56, 16 questions each, 5 seconds idle, 1024 bytes a question.
+- Names are compared the way DNS does it, in ASCII. Packet parsing is fuzzed: `go test ./dns -fuzz FuzzHandle`. A panic in the handler drops that one packet and leaves the rest of the edge running.
+
+### Delegation
+
+The registrar points the whole of `miiror.com` at this server. Register 2 nameserver (glue) records there and set them as the domain's nameservers:
+
+| Nameserver | IPv4 glue | IPv6 glue |
+|---|---|---|
+| `ns1.miiror.com` | the value of `DNS_A` | the value of `DNS_AAAA` |
+| `ns2.miiror.com` | the value of `DNS_A` | the value of `DNS_AAAA` |
+
+Both names are this one machine. The glue has to equal `DNS_A` and `DNS_AAAA` exactly, because the zone answers `ns1` and `ns2` with those same addresses, and the names have to equal `DNS_NS`. Set no DS record: the zone is not signed. `infra/README.md` step 7 has the order to do it in.
+
+What the zone answers once delegated:
+
+| Name | Records |
+|---|---|
+| `miiror.com` | SOA, NS (`DNS_NS`), CAA (`0 issue` for each of `DNS_CAA`), A (`DNS_A`), AAAA (`DNS_AAAA`) |
+| each name in `DNS_NS` and `ACME_HOSTS` | A, AAAA |
+| `<anything>.d.miiror.com` | A, AAAA |
+| `_acme-challenge.d.miiror.com` | TXT, only while the `*.d` certificate is being ordered |
+| anything else in the zone | NXDOMAIN with the SOA |
+
+That is what ACME needs. The certificates for `ACME_HOSTS` are proved over TLS on 443 or HTTP on 80, which needs the A and AAAA records and a CAA answer. The `*.d.miiror.com` certificate is proved with the TXT record. The CA finds no CAA at `d.miiror.com` or `www`, climbs to the apex and finds its own name there.
 
 When the DNS server is on, the `Content-Security-Policy` gains `connect-src 'self' https://*.d.miiror.com` so the page can make the fetch in step 2.
 
