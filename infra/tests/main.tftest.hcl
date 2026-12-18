@@ -514,7 +514,7 @@ run "timing_servers" {
           "location = /t {",
           "add_header Access-Control-Allow-Origin \"https://miiror.example\" always;",
           "return 204;",
-        ] : strcontains(s.template[0].containers[0].env[0].value, line)
+        ] : strcontains(one(s.template[0].containers[0].env).value, line)
       ]
     ]))
     error_message = "GET /t must answer an empty 204, open to the page's origin and no other, and nginx must write no log."
