@@ -1,0 +1,198 @@
+{
+  "off_facebook_activity_v2": [
+    {
+      "name": "Tallow & Finch Outfitters",
+      "events": [
+        {
+          "id": 4000100,
+          "type": "PAGE_VIEW",
+          "timestamp": 1614762000
+        },
+        {
+          "id": 4000100,
+          "type": "VIEW_CONTENT",
+          "timestamp": 1632992400
+        },
+        {
+          "id": 4000100,
+          "type": "ADD_TO_CART",
+          "timestamp": 1651222800
+        },
+        {
+          "id": 4000100,
+          "type": "PURCHASE",
+          "timestamp": 1669453200
+        },
+        {
+          "id": 4000100,
+          "type": "SEARCH",
+          "timestamp": 1687683600
+        },
+        {
+          "id": 4000100,
+          "type": "CUSTOM",
+          "timestamp": 1705914000
+        },
+        {
+          "id": 4000100,
+          "type": "PAGE_VIEW",
+          "timestamp": 1724144400
+        },
+        {
+          "id": 4000100,
+          "type": "VIEW_CONTENT",
+          "timestamp": 1742374800
+        },
+        {
+          "id": 4000100,
+          "type": "ADD_TO_CART",
+          "timestamp": 1760605200
+        }
+      ]
+    },
+    {
+      "name": "northgate-cycles.example",
+      "events": [
+        {
+          "id": 4000101,
+          "type": "PURCHASE",
+          "timestamp": 1617958800
+        },
+        {
+          "id": 4000101,
+          "type": "SEARCH",
+          "timestamp": 1636189200
+        },
+        {
+          "id": 4000101,
+          "type": "CUSTOM",
+          "timestamp": 1654419600
+        },
+        {
+          "id": 4000101,
+          "type": "PAGE_VIEW",
+          "timestamp": 1672650000
+        },
+        {
+          "id": 4000101,
+          "type": "VIEW_CONTENT",
+          "timestamp": 1690880400
+        },
+        {
+          "id": 4000101,
+          "type": "ADD_TO_CART",
+          "timestamp": 1709110800
+        }
+      ]
+    },
+    {
+      "name": "Caf\u00c3\u00a9 Orbit",
+      "events": [
+        {
+          "id": 4000102,
+          "type": "PURCHASE",
+          "timestamp": 1621155600
+        },
+        {
+          "id": 4000102,
+          "type": "SEARCH",
+          "timestamp": 1639386000
+        },
+        {
+          "id": 4000102,
+          "type": "CUSTOM",
+          "timestamp": 1657616400
+        },
+        {
+          "id": 4000102,
+          "type": "PAGE_VIEW",
+          "timestamp": 1675846800
+        }
+      ]
+    },
+    {
+      "name": "Lumen Parcel Co.",
+      "events": [
+        {
+          "id": 4000103,
+          "type": "VIEW_CONTENT",
+          "timestamp": 1624352400
+        },
+        {
+          "id": 4000103,
+          "type": "ADD_TO_CART",
+          "timestamp": 1642582800
+        },
+        {
+          "id": 4000103,
+          "type": "PURCHASE",
+          "timestamp": 1660813200
+        }
+      ]
+    },
+    {
+      "name": "Quillfeather Games",
+      "events": [
+        {
+          "id": 4000104,
+          "type": "SEARCH",
+          "timestamp": 1627549200
+        },
+        {
+          "id": 4000104,
+          "type": "CUSTOM",
+          "timestamp": 1645779600
+        },
+        {
+          "id": 4000104,
+          "type": "PAGE_VIEW",
+          "timestamp": 1664010000
+        }
+      ]
+    },
+    {
+      "name": "harbor-pantry.example",
+      "events": [
+        {
+          "id": 4000105,
+          "type": "VIEW_CONTENT",
+          "timestamp": 1630746000
+        },
+        {
+          "id": 4000105,
+          "type": "ADD_TO_CART",
+          "timestamp": 1648976400
+        }
+      ]
+    },
+    {
+      "name": "Brindle Street Pharmacy",
+      "events": [
+        {
+          "id": 4000106,
+          "type": "CUSTOM"
+        }
+      ]
+    },
+    {
+      "name": "Odd Kettle Tea",
+      "events": [
+        {
+          "id": 4000107,
+          "type": "SEARCH",
+          "timestamp": 1637139600
+        }
+      ]
+    },
+    {
+      "name": "Odd Kettle Tea",
+      "events": [
+        {
+          "id": 4000107,
+          "type": "PURCHASE",
+          "timestamp": 1794225600
+        }
+      ]
+    }
+  ]
+}

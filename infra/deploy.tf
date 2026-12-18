@@ -14,18 +14,20 @@ resource "google_iam_workload_identity_pool_provider" "github" {
   display_name                       = "GitHub OIDC"
 
   attribute_mapping = {
-    "google.subject"       = "assertion.sub"
-    "attribute.repository" = "assertion.repository"
-    "attribute.ref"        = "assertion.ref"
+    "google.subject"         = "assertion.sub"
+    "attribute.repository"   = "assertion.repository"
+    "attribute.ref"          = "assertion.ref"
+    "attribute.workflow_ref" = "assertion.workflow_ref"
   }
 
-  # Only the deploy workflow, as it stands on this repo's main branch, gets a
-  # token. A pull request or a fork does not, and nor does any other workflow
-  # in the repo, even one that runs on main.
+  # Only 2 workflows, as they stand on this repo's main branch, get a token:
+  # deploy and trackers. A pull request or a fork does not, and nor does any
+  # other workflow in the repo, even one that runs on main. Each of the 2 can
+  # act as its own service account and not the other's: see the bindings below.
   attribute_condition = join(" && ", [
     "assertion.repository == \"${var.github_repository}\"",
     "assertion.ref == \"refs/heads/main\"",
-    "assertion.workflow_ref == \"${var.github_repository}/${var.deploy_workflow}@refs/heads/main\"",
+    "assertion.workflow_ref in [\"${local.deploy_workflow_ref}\", \"${local.trackers_workflow_ref}\"]",
   ])
 
   oidc {
@@ -43,7 +45,40 @@ resource "google_service_account" "deploy" {
 resource "google_service_account_iam_member" "github_is_deploy" {
   service_account_id = google_service_account.deploy.name
   role               = "roles/iam.workloadIdentityUser"
-  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository/${var.github_repository}"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.workflow_ref/${local.deploy_workflow_ref}"
+}
+
+# The trackers workflow uploads the weekly snapshot behind section 05. It has
+# its own account, which can't deploy, can't reach the VM and can't read or
+# write anything in the bucket outside datasets/trackers/.
+resource "google_service_account" "trackers" {
+  account_id   = "miiror-trackers"
+  display_name = "miiror tracker snapshot from GitHub Actions"
+
+  depends_on = [google_project_service.enabled]
+}
+
+resource "google_service_account_iam_member" "github_is_trackers" {
+  service_account_id = google_service_account.trackers.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.workflow_ref/${local.trackers_workflow_ref}"
+}
+
+# A snapshot replaces the one before it, file by file, so this account can
+# create, replace, delete and list objects, under datasets/trackers/ only. A
+# list call has no object name: it is matched on the prefix it asks for.
+resource "google_storage_bucket_iam_member" "trackers_writes_snapshot" {
+  bucket = google_storage_bucket.assets.name
+  role   = "roles/storage.objectUser"
+  member = google_service_account.trackers.member
+
+  condition {
+    title = "tracker-snapshot-only"
+    expression = join(" || ", [
+      "resource.name.startsWith(\"projects/_/buckets/${google_storage_bucket.assets.name}/objects/${local.trackers_prefix}\")",
+      "api.getAttribute(\"storage.googleapis.com/objectListPrefix\", \"\").startsWith(\"${local.trackers_prefix}\")",
+    ])
+  }
 }
 
 # Upload: new objects under releases/ only. It cannot read the fonts or change
