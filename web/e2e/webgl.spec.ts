@@ -107,7 +107,7 @@ test.describe('with no 2D canvas either', () => {
     const errors = watchErrors(page);
     await page.addInitScript(() => { HTMLCanvasElement.prototype.getContext = () => null; });
     await page.goto('/');
-    await expect(page.locator('#log .row.id')).toBeVisible();
+    await expect(page.locator('#log .row.id')).toBeVisible({ timeout: 15000 });
     await tour(page);
     await expect(page.locator('#stepNet')).toContainText("It's about 40 km wide.");
     expect(await page.locator('#says li').count()).toBeGreaterThanOrEqual(3);

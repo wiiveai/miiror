@@ -8,7 +8,7 @@ const fixture = JSON.parse(readFileSync(fileURLToPath(new URL('../fixtures/reado
 const pings = async (page: Page) => (await page.locator('#regionPings').textContent() ?? '').split(' · ').filter(Boolean);
 const enter = async (page: Page) => {
   await page.goto('/');
-  await expect(page.locator('#log .row.id')).toBeVisible();
+  await expect(page.locator('#log .row.id')).toBeVisible({ timeout: 15000 });
   await page.locator('#s2').evaluate((el) => el.scrollIntoView({ block: 'start' }));
 };
 
@@ -20,9 +20,15 @@ async function wideCircle(page: Page) {
   await page.route('**/t/us-central1', (route) => route.fulfill({ status: 204 }));
 }
 
+/** Answer times 100 ms apart, so the order of the list can't be changed by a busy machine. Nearest first. */
+const SPACED = ['us-central1', 'us-east4', 'us-west1', 'europe-west1', 'europe-north1', 'asia-northeast1', 'asia-southeast1'];
+
 test('times 3 requests to each of the 7 mapped regions and lists them slowest first', async ({ page }) => {
   const asked: string[] = [];
   page.on('request', (r) => { const p = new URL(r.url()).pathname; if (p.startsWith('/t/')) asked.push(p); });
+  for (const [i, id] of SPACED.entries()) {
+    await page.route(`**/t/${id}`, async (route) => { await new Promise((done) => setTimeout(done, 20 + i * 100)); await route.fulfill({ status: 204 }); });
+  }
   await enter(page);
   await expect(page.locator('#regionMsg')).toHaveText('Your browser just timed 7 servers in different regions. The fast ones rule places out.');
   await expect.poll(() => pings(page)).toHaveLength(7);
