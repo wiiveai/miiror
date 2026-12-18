@@ -39,6 +39,7 @@ func Handler(c Config, lg *reqlog.Log) http.Handler {
 	mux.Handle("/api/trace", trace.New(nil)) // nil: owner and city wait for edge/geo
 	c.Store.Register(mux)
 	mux.Handle("/api/", http.NotFoundHandler())
+	mux.Handle(trackersPrefix, trackers(c.TrackersDir))
 	mux.Handle("/", static(c.StaticDir))
 	policy, next := c.dnsHandler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
