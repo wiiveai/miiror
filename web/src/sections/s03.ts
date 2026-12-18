@@ -1,6 +1,7 @@
 import { $, el, esc } from '../dom';
 import { readBattery, type Battery } from '../signals/battery';
 import { hasAdobe, hasOffice } from '../signals/fonts';
+import { dnsProvider } from '../live';
 import { baseLanguages } from '../signals/languages';
 import { employer, type Ctx, type Section } from './ctx';
 
@@ -11,9 +12,9 @@ const counted = (says: Say[]): string[] =>
   says.map((s) => (s[0] === 'installed apps' ? 'fonts' : s[0])).filter((k) => k !== 'incognito');
 
 /** 03 Reveals: what the signals add up to, one line each. `quote` and `how` are HTML, so every value in them is escaped. */
-export function buildSays({ signals: S, readout }: Pick<Ctx, 'signals' | 'readout'>): Say[] {
+export function buildSays({ signals: S, readout }: Pick<Ctx, 'signals' | 'readout'>, dns?: string | null): Say[] {
   const apps = [hasOffice(S.fonts) && 'Office', hasAdobe(S.fonts) && 'Adobe apps'].filter(Boolean);
-  const org = employer(readout), dns = readout?.dns?.provider, langs = baseLanguages(S.langs);
+  const org = employer(readout), langs = baseLanguages(S.langs);
   return ([
     org && ['network owner', `You're on ${esc(org)}'s network.`, 'We look up who owns your network address. It only shows when the owner is a company or a university.', 'NO PROMPT'],
     dns && ['DNS provider', `${esc(dns)} sees every site you visit.`, 'Your DNS provider. We hand your browser a one-time address and watch which resolver comes asking for it.', 'NO PROMPT'],
@@ -31,14 +32,15 @@ export function buildSays({ signals: S, readout }: Pick<Ctx, 'signals' | 'readou
 export function s03(ctx: Ctx): Section {
   const ul = $('#says');
   const io = new IntersectionObserver((es) => es.forEach((e) => e.target.classList.toggle('on', e.isIntersecting)), { rootMargin: '-34% 0px -34% 0px' });
-  let says: Say[] = [], entered = false;
+  let says: Say[] = [], entered = false, dns: string | null = null;
   const render = () => {
-    says = buildSays(ctx);
+    says = buildSays(ctx, dns);
     io.disconnect(); ul.innerHTML = '';
     says.forEach((s) => { const li = el('li', 'say', `<q>${s[1]}</q><span class="tag">${s[3]}</span><small>${s[2]}</small>`); ul.append(li); io.observe(li); });
     if (entered) ctx.hud.read(...counted(says));
   };
   render();
+  dnsProvider(ctx.readout).then((p) => { if (p) { dns = p; render(); } });
   readBattery(navigator as { getBattery?: () => Promise<Battery> }).then((b) => { if (b) { ctx.signals.battery = b; render(); } });
   return { enter() { entered = true; ctx.hud.read(...counted(says)); } };
 }

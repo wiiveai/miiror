@@ -6,18 +6,26 @@ const VIEWPORTS = [
 ];
 const SECTIONS = ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9'];
 
+const TOKEN = '0123456789abcdef0123456789abcdef01234567';
+/** The one-time name: the only host besides the page's own that the page may ask for. Nothing listens there in dev. */
+const ONE_TIME = /^https:\/\/[0-9a-f]{40}\.d\.localhost\/x$/;
+const answerOneTimeName = (page: Page) => page.route(ONE_TIME, (route) => route.fulfill({ status: 204 }));
+
 /** Collects everything the test must fail on: console errors, page errors, and requests that leave the dev server. */
-function watch(page: Page, origin: string) {
-  const errors: string[] = [], foreign: string[] = [], readouts: string[] = [];
+async function watch(page: Page, origin: string) {
+  const errors: string[] = [], foreign: string[] = [], api: string[] = [], bodies: string[] = [];
+  await answerOneTimeName(page);
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('request', (r) => {
     const url = new URL(r.url());
     if (url.protocol === 'data:' || url.protocol === 'blob:') return;
+    if (ONE_TIME.test(r.url())) { api.push(`${r.method()} one-time name`); return; }
     if (url.origin !== origin) foreign.push(r.url());
-    if (url.pathname === '/api/readout') readouts.push(`${r.method()} ${url.pathname}${url.search}`);
+    if (url.pathname.startsWith('/api/')) api.push(`${r.method()} ${url.pathname}${url.search}`);
+    if (r.postData()) bodies.push(`${url.pathname}: ${r.postData()}`);
   });
-  return { errors, foreign, readouts };
+  return { errors, foreign, api, bodies };
 }
 
 /** Anything wider than the viewport, measured two ways: the page's own scroll width, and every laid-out box. */
@@ -39,7 +47,7 @@ for (const vp of VIEWPORTS) {
     test.use({ viewport: { width: vp.width, height: vp.height } });
 
     test('scrolls all 9 sections with no console error, no overflow and no request off the dev server', async ({ page, baseURL }) => {
-      const seen = watch(page, new URL(baseURL!).origin);
+      const seen = await watch(page, new URL(baseURL!).origin);
       await page.goto('/');
       await expect(page.locator('#log .row.id')).toBeVisible();
       await expect(page.locator('main section')).toHaveCount(9);
@@ -61,7 +69,13 @@ for (const vp of VIEWPORTS) {
       await expect(page.locator('html')).toHaveClass(/light/);
       await expect(page.locator('#logTtl')).toContainText('deleted within 24 hours');
 
-      expect(seen.readouts, 'the page asks for the readout exactly once').toEqual(['GET /api/readout']);
+      await expect(page.locator('#logTtl')).toContainText('daily totals');
+      await expect(page.locator('#says')).toContainText('Example DNS sees every site you visit.');
+
+      expect([...seen.api].sort(), 'the page makes exactly these calls, each once').toEqual([
+        `GET /api/dns/${TOKEN}`, 'GET /api/readout', 'GET /api/trace', 'GET one-time name', 'POST /api/count/section07', 'POST /api/count/visit',
+      ]);
+      expect(seen.bodies, 'no request carries a body').toEqual([]);
       expect(seen.foreign, 'requests to other hosts').toEqual([]);
       expect(seen.errors, 'console errors').toEqual([]);
     });
@@ -78,7 +92,9 @@ test.describe('desktop behaviour', () => {
     expect(keys.slice(0, 3)).toEqual(['network address', 'network owner', 'handshake']);
     await expect(page.locator('#log')).toContainText('203.0.113.');
     await expect(page.locator('#stepNet')).toContainText("It's about 40 km wide.");
-    await expect(page.locator('#route')).toContainText('6 hops in between');
+    await expect(page.locator('#hops li')).toHaveText(['1Example NetDallas', '2Example Backbone1.8 ms away', '42001:db8:aa:▒:▒:▒:▒:▒3.2 ms away', '6You']);
+    await expect(page.locator('#stack')).toContainText('looks like macOS, a guess.');
+    await expect(page.locator('#timeMsg')).toContainText("you're within about 6 km");
     await expect(page.locator('#says')).toContainText("You're on Example Corp's network.");
     await expect(page.locator('#says')).toContainText('Example DNS sees every site you visit.');
     await expect(page.locator('#kv')).toContainText('handshake signature');
@@ -95,7 +111,11 @@ test.describe('desktop behaviour', () => {
       // A 502 is the one console error this case is allowed: it's the missing edge itself.
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(String(e)));
+      const asked: string[] = [];
+      page.on('request', (r) => { const u = new URL(r.url()); if (u.pathname.startsWith('/api/') || ONE_TIME.test(r.url())) asked.push(`${r.method()} ${u.pathname}`); });
       await page.route('**/api/readout', (route) => route.fulfill(fulfil));
+      // An edge that read nothing has no route either. The dev server would answer with its fixture.
+      await page.route('**/api/trace', (route) => route.fulfill({ status: 503 }));
       await page.goto('/');
       await expect(page.locator('#log .row.id')).toBeVisible();
       const keys = await page.locator('#log .k').allTextContents();
@@ -106,6 +126,7 @@ test.describe('desktop behaviour', () => {
       await expect(page.locator('#stepNet')).toBeHidden();
       await expect(page.locator('#stepTime')).toBeHidden();
       await expect(page.locator('#route')).toBeHidden();
+      await expect(page.locator('#stack')).toHaveCount(0);
       await expect(page.locator('#stepGeo')).toBeVisible();
       await expect(page.locator('#says')).not.toContainText('network.');
       await expect(page.locator('#says')).not.toContainText('sees every site you visit');
@@ -116,6 +137,8 @@ test.describe('desktop behaviour', () => {
       await page.mouse.wheel(0, 500);
       await page.waitForTimeout(400);
       await expect(page.locator('#ring')).not.toHaveClass(/on/);
+      // The visit is still counted. Nothing asks for a trace or a DNS answer the page has no token for.
+      expect(asked.filter((a) => !a.endsWith('/api/readout')).sort()).toEqual(name === 'no edge at all' ? ['POST /api/count/visit'] : ['GET /api/trace', 'POST /api/count/visit']);
       expect(errors).toEqual([]);
     });
   }
@@ -176,5 +199,149 @@ test.describe('desktop behaviour', () => {
     await page.locator('#geoBtn').click();
     await expect(page.locator('#ringLabel')).toHaveText('± 12 m');
     expect(await page.evaluate(() => (window as unknown as { __geoCalls: number }).__geoCalls)).toBe(1);
+  });
+});
+
+test.describe('the calls that follow the readout', () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+  const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  const ready = async (page: Page, path = '/') => { await answerOneTimeName(page); await page.goto(path); await expect(page.locator('#log .row.id')).toBeVisible(); };
+
+  for (const status of [429, 503]) {
+    test(`hides the route on ${status}`, async ({ page }) => {
+      await page.route('**/api/trace', (route) => route.fulfill({ status, headers: { 'Retry-After': '600' } }));
+      let traces = 0;
+      page.on('request', (r) => { if (new URL(r.url()).pathname === '/api/trace') traces++; });
+      await ready(page);
+      await expect(page.locator('#says')).toContainText('Example DNS sees every site you visit.');
+      await expect(page.locator('#route')).toBeHidden();
+      await expect(page.locator('#hops li')).toHaveCount(0);
+      expect(traces, 'no retry').toBe(1);
+    });
+  }
+
+  test('hides the route on a network error', async ({ page }) => {
+    await page.route('**/api/trace', (route) => route.abort());
+    await ready(page);
+    await expect(page.locator('#says')).toContainText('Example DNS sees every site you visit.');
+    await expect(page.locator('#route')).toBeHidden();
+  });
+
+  test('hides the DNS line when the edge names no provider, and when the lookup never arrives', async ({ page }) => {
+    await page.route('**/api/dns/*', (route) => route.fulfill(json({ resolverMasked: '198.51.100.▒▒▒' })));
+    await ready(page);
+    await expect(page.locator('#route')).toBeVisible();
+    await expect(page.locator('#says')).not.toContainText('sees every site you visit');
+
+    let asks = 0;
+    await page.unroute('**/api/dns/*');
+    await page.route('**/api/dns/*', (route) => { asks++; return route.fulfill({ status: 204 }); });
+    await ready(page);
+    await expect.poll(() => asks).toBe(4);
+    await page.waitForTimeout(300);
+    expect(asks, '1 ask and 3 retries').toBe(4);
+    await expect(page.locator('#says')).not.toContainText('sees every site you visit');
+  });
+
+  test('prints "macOS or iOS" whole, and labels the hop count a guess', async ({ page }) => {
+    await page.route('**/api/readout', (route) => route.fulfill(json({ v: 1, ms: 1, tcp: { os: 'macOS or iOS', hops: 1, rttMs: 39, distanceKm: 2600 } })));
+    await ready(page);
+    await expect(page.locator('#stack')).toContainText('looks like macOS or iOS, a guess.');
+    await expect(page.locator('#timeMsg')).toContainText("you're within about 2600 km");
+    await page.locator('#s2').evaluate((el) => el.scrollIntoView());
+    await page.mouse.wheel(0, 300);
+    await expect(page.locator('#pings')).toHaveText('39 ms round trip · 1 hop, a guess');
+  });
+
+  test('counts a visit, section 07, a share tap, a wiive click and a shared link, each once and with no body', async ({ page }) => {
+    const beacons: string[] = [];
+    page.on('request', (r) => {
+      const u = new URL(r.url());
+      if (u.pathname.startsWith('/api/count/')) beacons.push(`${r.method()} ${u.pathname}${u.search} ${r.postData() ?? ''}`.trim());
+    });
+    await ready(page, '/?from=share');
+    await expect.poll(() => beacons).toEqual(['POST /api/count/visit', 'POST /api/count/shared']);
+
+    for (let i = 0; i < 2; i++) {
+      await page.locator('#s7').evaluate((el) => el.scrollIntoView());
+      await page.mouse.wheel(0, 200);
+      await page.waitForTimeout(200);
+      await page.locator('#s1').evaluate((el) => el.scrollIntoView());
+      await page.mouse.wheel(0, -200);
+      await page.waitForTimeout(200);
+    }
+    await expect.poll(() => beacons).toContain('POST /api/count/section07');
+
+    await page.locator('#shareBtn').click();
+    await page.locator('#shareBtn').click();
+    await page.locator('#dlBtn').evaluate((el) => el.addEventListener('click', (e) => e.stopImmediatePropagation(), true));
+    await expect.poll(() => beacons).toContain('POST /api/count/share');
+
+    // Don't leave the page: the click is what's counted.
+    await page.evaluate(() => document.addEventListener('click', (e) => e.preventDefault(), true));
+    await page.locator('#s7 .cta a').first().click();
+    await page.locator('#s7 .cta a').last().click();
+    await page.locator('footer nav a').last().click();
+    await page.locator('footer nav a').first().click();
+    await expect.poll(() => beacons).toContain('POST /api/count/wiive');
+    await page.waitForTimeout(300);
+
+    expect([...beacons].sort()).toEqual(['POST /api/count/section07', 'POST /api/count/share', 'POST /api/count/shared', 'POST /api/count/visit', 'POST /api/count/wiive']);
+  });
+
+  test('sends no "shared" count without the marker', async ({ page }) => {
+    const beacons: string[] = [];
+    page.on('request', (r) => { const u = new URL(r.url()); if (u.pathname.startsWith('/api/count/')) beacons.push(u.pathname); });
+    await ready(page, '/?from=elsewhere');
+    await expect(page.locator('#hops li')).not.toHaveCount(0);
+    expect(beacons).toEqual(['/api/count/visit']);
+  });
+
+  test('keeps what the edge answers off the share card and out of the URL, storage and every request', async ({ page }) => {
+    // Values that appear nowhere else, so finding one anywhere but the page is a leak.
+    const MARKS = ['Resolver-Mark-7Q', '198.51.100.77', 'Owner-Mark-4Z', 'City-Mark-9K', '192.0.2.55', 'Stack-Mark-2X'];
+    await page.addInitScript(() => {
+      const w = window as unknown as { __drawn: string[]; __shared: string[] };
+      w.__drawn = []; w.__shared = [];
+      const fill = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (text: string, ...rest: [number, number, number?]) { if (this.canvas.id === 'card') w.__drawn.push(text); return fill.call(this, text, ...rest); };
+      navigator.canShare = () => true;
+      navigator.share = async (data?: ShareData) => { w.__shared.push(JSON.stringify({ text: data?.text, url: data?.url, title: data?.title, files: data?.files?.map((f) => f.name) })); };
+    });
+    const sent: string[] = [];
+    page.on('request', (r) => sent.push(`${r.url()} ${r.postData() ?? ''} ${JSON.stringify(r.headers())}`));
+    await page.route('**/api/readout', (route) => route.fulfill(json({ v: 1, ms: 1, dns: { token: TOKEN }, tcp: { os: MARKS[5], hops: 3, rttMs: 4, distanceKm: 270 }, logTtlHours: 24 })));
+    await page.route('**/api/dns/*', (route) => route.fulfill(json({ provider: MARKS[0], resolverMasked: MARKS[1] })));
+    await page.route('**/api/trace', (route) => route.fulfill(json({ v: 1, ms: 1, route: { reached: true, hops: [{ n: 1, owner: MARKS[2], city: MARKS[3], addrMasked: MARKS[4], rttMs: 1 }, { n: 2, addrMasked: MARKS[4], rttMs: 2 }, { n: 3, you: true }] } })));
+    await ready(page);
+    const url = page.url();
+
+    // They are on the page.
+    await expect(page.locator('#says')).toContainText(`${MARKS[0]} sees every site you visit.`);
+    await expect(page.locator('#hops')).toContainText(MARKS[2]);
+    await expect(page.locator('#hops')).toContainText(MARKS[3]);
+    await expect(page.locator('#hops')).toContainText(MARKS[4]);
+    await expect(page.locator('#stack')).toContainText(`${MARKS[5]}, a guess`);
+
+    for (const id of SECTIONS) { await page.locator(`#${id}`).evaluate((el) => el.scrollIntoView()); await page.mouse.wheel(0, 300); await page.waitForTimeout(150); }
+    await page.waitForTimeout(400);
+    await page.locator('#shareBtn').click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __shared: string[] }).__shared.length)).toBe(1);
+
+    const out = await page.evaluate(async () => {
+      const w = window as unknown as { __drawn: string[]; __shared: string[] };
+      const store = (s: Storage) => Object.entries({ ...s }).flat();
+      return {
+        drawn: w.__drawn, shared: w.__shared, cookie: document.cookie, title: document.title,
+        local: store(localStorage), session: store(sessionStorage),
+        dbs: (await indexedDB.databases()).map((d) => d.name), caches: await caches.keys(),
+      };
+    });
+    expect(out.drawn.length, 'the card was drawn').toBeGreaterThan(5);
+    expect(out.shared).toEqual([JSON.stringify({ text: 'Trackable without a single cookie. https://miiror.com/?from=share', files: ['miiror.png'] })]);
+    expect(page.url(), 'the URL never changes').toBe(url);
+    expect({ cookie: out.cookie, local: out.local, session: out.session, dbs: out.dbs, caches: out.caches }).toEqual({ cookie: '', local: [], session: [], dbs: [], caches: [] });
+    const places = { card: out.drawn.join('\n'), share: out.shared.join('\n'), url: page.url(), title: out.title, requests: sent.join('\n') };
+    for (const [place, text] of Object.entries(places)) for (const mark of MARKS) expect(text, `${mark} in ${place}`).not.toContain(mark);
   });
 });

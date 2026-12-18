@@ -38,15 +38,54 @@ describe('hosts', () => {
     expect(refs.filter((r) => !/^(\/(?!\/)|data:)/.test(r))).toEqual([]);
   });
 
-  it('makes its one request in one place, to a same-origin path', () => {
-    const callers = sources.filter(([, text]) => /\bfetch\s*\(/.test(text)).map(([file]) => file);
-    expect(callers).toEqual(['src/readout/fetch.ts']);
-    expect(sources.find(([file]) => file === 'src/readout/fetch.ts')?.[1]).toMatch(/fetch\('\/api\/readout'/);
+  // Every request the page makes, as written in the source: the first argument of each call.
+  const calls = (name: string) => sources.flatMap(([file, text]) =>
+    [...text.matchAll(new RegExp(`\\b${name}\\s*\\(([^,)]*)([,)])`, 'g'))].map((m) => `${file} ${m[1].trim()}${m[2] === ',' ? ' +' : ''}`)).sort();
+
+  it('fetches the readout, the trace, the DNS answer and the one-time name, and nothing else', () => {
+    expect(calls('fetch')).toEqual([
+      'src/live/api.ts \'/api/trace\' +',
+      'src/live/api.ts `/api/dns/${token}` +',
+      'src/live/api.ts `https://${token}.d.${location.hostname}/x` +',
+      'src/readout/fetch.ts \'/api/readout\' +',
+    ]);
+  });
+
+  it('puts only a 40 character hex token in a host name or a path', async () => {
+    const { askOneTimeName, fetchResolver, isToken } = await import('../src/live/api');
+    const real = globalThis.fetch, seen: string[] = [];
+    globalThis.fetch = ((url: string) => { seen.push(url); return Promise.reject(new Error('no network in this test')); }) as typeof fetch;
+    try {
+      for (const bad of ['', 'example.com/', '0123456789abcdef0123456789abcdef0123456', '0123456789ABCDEF0123456789abcdef01234567', '0123456789abcdef0123456789abcdef01234567.example.com', '../readout']) {
+        expect(isToken(bad), bad).toBe(false);
+        await askOneTimeName(bad);
+        expect(await fetchResolver(bad)).toBeNull();
+      }
+      expect(isToken(undefined)).toBe(false);
+      expect(seen).toEqual([]);
+    } finally { globalThis.fetch = real; }
+  });
+
+  it('sends beacons from one place, with a path from a fixed list and no body', () => {
+    // No second argument: the call closes right after the path.
+    expect(calls('sendBeacon')).toEqual(['src/live/api.ts `/api/count/${event}`']);
+    const api = sources.find(([file]) => file === 'src/live/api.ts')?.[1] ?? '';
+    expect(api).toMatch(/export type CountEvent = 'visit' \| 'shared' \| 'section07' \| 'share' \| 'wiive';/);
+    expect(api).toMatch(/export function count\(event: CountEvent\)/);
+    expect(sources.filter(([, text]) => /sendBeacon/.test(text)).map(([file]) => file)).toEqual(['src/live/api.ts']);
   });
 
   it('has no other way to send anything', () => {
-    const SENDERS = /XMLHttpRequest|sendBeacon|WebSocket|EventSource|RTCPeerConnection|\.submit\(|new Image\(|importScripts|serviceWorker/;
+    const SENDERS = /XMLHttpRequest|WebSocket|EventSource|RTCPeerConnection|\.submit\(|new Image\(|importScripts|serviceWorker/;
     expect(sources.filter(([, text]) => SENDERS.test(text)).map(([file]) => file)).toEqual([]);
+  });
+
+  it('keeps what the edge answers away from the share card and out of every URL', () => {
+    const share = sources.filter(([file]) => file.startsWith('src/share/'));
+    expect(share.length).toBeGreaterThan(1);
+    expect(share.filter(([, text]) => /readout|\/live|provider|resolver|route|hops|tcp/i.test(text)).map(([file]) => file)).toEqual([]);
+    const WRITES_URL = /history\.(?:pushState|replaceState)|location\.(?:href|hash|search|assign|replace)\s*(?:=[^=]|\()/;
+    expect(sources.filter(([, text]) => WRITES_URL.test(text)).map(([file]) => file)).toEqual([]);
   });
 
   it('keeps nothing in the browser between visits', () => {
