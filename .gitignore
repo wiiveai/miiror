@@ -8,6 +8,8 @@ dist/
 .env*
 .terraform/
 *.tfstate*
+test-results/
+playwright-report/
 /data/trackers/
 /.cache/
 /edge/edge

@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>miiror: what a website knows before you type</title>
+<link rel="icon" href="data:,">
+</head>
+<body>
+<canvas id="gl" aria-hidden="true"></canvas>
+
+<header class="hud">
+  <a class="mark" href="#s1">miiror</a>
+  <div class="meter">
+    <span><b id="hudN">0</b> signals read</span><span class="sep wide"></span>
+    <span class="wide"><b>0</b> uploaded</span>  </div>
+</header>
+
+<ol class="rail" id="rail"></ol>
+
+<main>
+
+<section id="s1" data-mode="figure" data-name="Here's you">
+  <div class="wrap">
+    <div class="copy">
+      <h1>You haven't typed anything. Here's you.</h1>
+      <p class="chips"><span><b id="chipN">0</b> signals read</span><span><b>0</b> permissions asked</span><span><b>0</b> cookies used</span></p>
+      <div class="log" id="log" aria-live="polite"></div>
+      <p class="scrollcue">Keep scrolling. It gets worse.</p>
+    </div>
+    <div class="stage"></div>
+  </div>
+</section>
+
+<section id="s2" class="flip" data-mode="map" data-name="Where you are">
+  <div class="wrap">
+    <div class="copy">
+      <h2>We didn't ask where you are. Watch us narrow it down.</h2>
+      <ol class="steps" id="steps">
+        <li id="stepNet" hidden><h3>Network guess</h3><p id="netMsg"></p><p class="fine" id="netSrc" hidden></p></li>
+        <li id="stepTime" hidden><h3>Signal timing</h3><p id="timeMsg"></p><div class="pings" id="pings"></div></li>
+        <li id="stepGeo"><h3>Show me exactly</h3><p id="geoMsg">Your browser will ask you first. The answer stays on this page.</p><p style="margin-top:12px"><button class="btn" id="geoBtn">Show me exactly</button></p></li>
+      </ol>
+      <div class="side">
+        <div class="panel" id="route" hidden>
+          <h3>The route to you</h3>
+          <ol class="hops" id="hops"></ol>
+        </div>
+        <div class="panel">
+          <h3>VPN check</h3>
+          <p id="vpn" style="color:var(--dim)"></p>
+        </div>
+      </div>
+    </div>
+    <div class="stage">
+      <div class="ring" id="ring"></div>
+      <div class="ringlabel" id="ringLabel"></div>
+      <div class="pin" id="pin"></div>
+    </div>
+  </div>
+</section>
+
+<section id="s3" class="solo" data-mode="dust" data-name="Reveals">
+  <div class="wrap"><div class="copy">
+    <h2>Your browser talks. A lot.</h2>
+    <ul class="says" id="says"></ul>
+  </div></div>
+</section>
+
+<section id="s4" data-mode="print" data-name="Fingerprint">
+  <div class="wrap">
+    <div class="copy">
+      <h2>Cleared your cookies? Doesn't matter.</h2>
+      <p class="lede">Your browser rebuilds this ID from your hardware every time the page loads. We never stored it.</p>
+      <p class="devid" id="devid"></p>
+      <table class="kv" id="kv"></table>
+      <ul class="same" id="same"></ul>
+      <p class="fine">Check us. Open this page in a private window and compare the ID.</p>
+    </div>
+    <div class="stage"></div>
+  </div>
+</section>
+
+<section id="s5" class="flip" data-mode="diffuse" data-name="Who else has it">
+  <div class="wrap">
+    <div class="copy">
+      <h2 id="refHead">You came from somewhere. Here's where you went next.</h2>
+      <p class="lede" id="refLede"></p>
+      <ul class="trk" id="trk"></ul>
+      <p class="fine" style="margin-top:1.6rem">California keeps a public registry of data brokers, and you can ask every one of them to delete you. <a href="https://cppa.ca.gov/data_broker_registry/" rel="noreferrer">Open the registry</a></p>
+    </div>
+    <div class="stage" id="diffStage"><div class="you">you</div></div>
+  </div>
+</section>
+
+<section id="s6" class="solo" data-mode="dust" data-name="Replay">
+  <div class="wrap"><div class="copy">
+    <h2>We recorded your visit. Want to watch it?</h2>
+    <p class="lede">Every scroll, pause and tab switch since the page loaded. FullStory, Hotjar and Microsoft Clarity sell this on thousands of sites. Ours never left this tab.</p>
+    <div class="replay">
+      <div>
+        <canvas id="mini" width="460" height="800"></canvas>
+        <div class="tl" id="tl"><i></i></div>
+        <p style="margin-top:16px"><button class="btn" id="play">Play my visit at 4×</button></p>
+      </div>
+      <ul class="moments" id="moments"><li>Nothing yet. Move around a bit.</li></ul>
+    </div>
+    <div class="typing">
+      <label for="secret">What's one thing you'd never tell an AI?</label>
+      <textarea id="secret" placeholder="Type it. Delete it. We're watching how you type, and the words stay here." autocomplete="off" spellcheck="false"></textarea>
+      <div class="rhythm" id="rhythm" aria-hidden="true"></div>
+      <p class="tstats"><span><b id="tKeys">0</b> keys</span><span><b id="tDel">0</b> deleted</span><span><b id="tRew">0</b> rewrites</span><span>longest pause <b id="tPause">0.0</b> s</span></p>
+      <p class="masked" id="masked"></p>
+      <p style="margin-top:10px"><button class="btn ghost" id="reveal">Reveal what I typed (only you see it)</button></p>
+    </div>
+  </div></div>
+</section>
+
+<section id="s7" data-mode="held" data-light data-name="The turn">
+  <div class="wrap">
+    <div class="copy">
+      <h2>Ad tech was step one. AI agents are next.</h2>
+      <p class="lede">Agents are about to book, buy and negotiate for you. They'll carry everything on this page, plus your inbox and your calendar. Today you get zero say in what they hand over.</p>
+      <p class="lede">Your wiive asks you first, then shares only what the plan needs.</p>
+      <div class="handover">
+        <div><h3>What an agent hands a booking site today</h3><ul class="theirs" id="theirs"></ul></div>
+        <div><h3>What your wiive hands over</h3><ul><li><span>party</span><span>4</span></li><li><span>time</span><span>Friday 8:00</span></li><li><span>food</span><span>3 vegetarian mains</span></li></ul></div>
+      </div>
+      <p class="cta"><a class="btn" href="https://wiive.it/?ref=miiror">Own your context with wiive</a><a class="btn ghost" href="https://wiive.it/how?ref=miiror">How wiive works</a></p>
+    </div>
+    <div class="stage"></div>
+  </div>
+</section>
+
+<section id="s8" class="solo" data-mode="dust" data-light data-name="Go deeper">
+  <div class="wrap"><div class="copy">
+    <h2>That was one page. See the whole picture.</h2>
+    <ul class="paths">
+      <li><h3>Drop in your Meta file</h3><p>Every business that sent Meta data about you, by name and date. Your browser reads the file, and the file stays on your machine.</p><span class="tag">4 min</span>
+        <div class="drop" id="drop">Drop “Your activity off Meta technologies” here. <a href="#s8">How to download it</a></div></li>
+      <li><h3>The miiror extension</h3><p>Every cookie on your machine grouped by company, and the trackers on each site as you browse. Open source.</p><span class="tag">1 min · later</span></li>
+      <li><h3>Ask data brokers for your file</h3><p>Pick the brokers, read the drafts, send each one from your own email. Answers take weeks.</p><span class="tag">10 min · later</span></li>
+    </ul>
+  </div></div>
+</section>
+
+<section id="s9" class="solo" data-mode="dust" data-light data-name="Share">
+  <div class="wrap"><div class="copy">
+    <h2>Show your friends what the internet sees.</h2>
+    <div class="sharegrid">
+      <canvas id="card" width="1080" height="1080"></canvas>
+      <div>
+        <p class="lede" style="margin-top:0">Your browser drew this card. It carries 2 numbers and nothing that points back to you.</p>
+        <ul class="never"><li class="tag">no location</li><li class="tag">no employer</li><li class="tag">no device ID</li><li class="tag">no typed text</li><li class="tag">no accessibility settings</li></ul>
+        <p class="cta"><button class="btn" id="shareBtn">Share the card</button><button class="btn ghost" id="dlBtn">Download image</button></p>
+      </div>
+    </div>
+  </div></div>
+</section>
+
+</main>
+
+<footer>
+  <a class="mark" href="#s1">miiror</a>
+  <p style="max-width:40rem" id="logTtl">Everything you did on this page ran in your browser, and it's gone when you close the tab.</p>
+  <p><button class="btn ghost" id="wipe">Wipe this tab's memory now</button></p>
+  <nav><a href="https://github.com/wiiveai/miiror">View source</a><a href="https://wiive.it/?ref=miiror">wiive.it</a></nav>
+</footer>
+
+<div class="hes" id="hes"></div>
+<div class="toast" id="toast" role="status"></div>
+
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

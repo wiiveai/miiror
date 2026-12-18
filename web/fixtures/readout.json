@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "ms": 3.2,
+  "ip": { "masked": "203.0.113.▒▒▒", "version": 4 },
+  "geo": {
+    "city": "Dallas",
+    "region": "Texas",
+    "country": "United States",
+    "lat": 32.78,
+    "lon": -96.8,
+    "radiusKm": 20,
+    "source": "fixture location database, 2026-12"
+  },
+  "network": { "asn": 64496, "owner": "Example Corp", "kind": "company", "rdns": "host.example.net" },
+  "anonymizer": { "vpn": false, "proxy": false, "tor": false, "datacenter": false },
+  "tls": {
+    "ja4": "t13d1516h2_8daaf6152771_02713d6af862",
+    "library": "BoringSSL",
+    "claimed": "Chrome 131",
+    "real": "Chrome",
+    "match": true
+  },
+  "h2": { "fingerprint": "1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p" },
+  "tcp": { "os": "macOS", "hops": 6, "rttMs": 4, "distanceKm": 6 },
+  "dns": { "provider": "Example DNS", "resolverMasked": "198.51.100.▒▒▒" },
+  "headers": {
+    "languages": ["en-US", "en"],
+    "gpc": false,
+    "platform": "macOS",
+    "browser": "Chrome 131"
+  },
+  "logTtlHours": 24
+}
