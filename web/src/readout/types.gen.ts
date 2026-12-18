@@ -27,16 +27,26 @@ export interface Readout {
      */
     radiusKm?: number;
     /**
-     * Dataset name and date, shown on the page.
+     * Dataset name and date, shown on the page: the credit the dataset's licence asks for. Sent whenever geo or network holds data from the dataset, so geo can be source and sourceUrl alone. The same line credits route.hops[].owner and city and dns.provider.
      */
     source?: string;
+    /**
+     * Optional. Where the dataset's licence says the source line must link. The page prints source as a link to it.
+     */
+    sourceUrl?: string;
   };
   network?: {
     asn?: number;
+    /**
+     * Sent only when kind is company or university. Page only: never in a share, a URL or a log line.
+     */
     owner?: string;
     kind?: 'isp' | 'company' | 'university' | 'hosting' | 'mobile' | 'unknown';
     rdns?: string;
   };
+  /**
+   * tor is true or false while the edge holds a Tor exit list 8 days old or less, and left out otherwise. vpn, proxy and datacenter are sent only when true: the address is on a published list no more than 45 days old. Left out means not on a list or no list, never not a VPN. No flag is false by default.
+   */
   anonymizer?: {
     vpn?: boolean;
     proxy?: boolean;
