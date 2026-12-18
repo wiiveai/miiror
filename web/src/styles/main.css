@@ -191,7 +191,10 @@ footer .mark{color:var(--fg)}
   .say{grid-template-columns:1fr}
   .log .row{grid-template-columns:4.6em minmax(0,1fr)} .log .k{display:none}
 }
+@keyframes fadein{from{opacity:0}}
 @media (prefers-reduced-motion:reduce){
-  *,*::before,*::after{animation:none!important;transition-duration:.01s!important}
+  /* Nothing slides, grows or flies. What appears fades in. */
+  *,*::before,*::after{animation:none!important;transition-property:opacity,color,background-color!important;transition-duration:.3s!important;transition-delay:0s!important}
+  .log .row{animation:fadein .3s!important}
 }
 [hidden]{display:none!important}

@@ -1,5 +1,6 @@
 import { mulberry } from '../particles/rng';
 import { genFigure } from '../particles/shapes/figure';
+import { safeStats } from './guard';
 
 /** A number and the words under it. */
 export type Stat = [value: string, label: string];
@@ -23,7 +24,7 @@ export function drawCard(card: HTMLCanvasElement, stats: readonly Stat[]): void 
   ['Trackable', 'without a', 'single cookie.'].forEach((l, i) => c.fillText(l, 72, 420 + i * 98));
   c.letterSpacing = '0px';
   let sx = 72;
-  stats.forEach((s) => {
+  safeStats(stats).forEach((s) => {
     c.font = '800 44px "Pearl Agrandir",Helvetica'; c.fillStyle = '#f2f2f4'; c.fillText(s[0], sx, 880); const w1 = c.measureText(s[0]).width;
     c.font = '400 25px "Pearl Apercu",Helvetica'; c.fillStyle = 'rgba(242,242,244,.7)'; c.fillText(s[1], sx, 922);
     sx += Math.max(w1, c.measureText(s[1]).width) + 56;
