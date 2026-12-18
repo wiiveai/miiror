@@ -1,0 +1,5 @@
+# Android 14 SYN over IPv4 on a mobile network, 13 hops away: TTL 51 of 64, window 65535, MSS 1400,
+# scale 9, options mss,sok,ts,nop,ws. The Linux layout, with a first window that is not a multiple of the MSS.
+# Built from the published signature, with documentation addresses. Not a capture from a
+# device: none was reachable from the build sandbox. Replace it with a real capture when one is to hand.
+4500003c9c4140003306beaec633648ec000020a9f0e01bb5be2071d00000000a002ffff95520000020405780402080ab9ff08530000000001030309

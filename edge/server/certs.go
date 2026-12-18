@@ -27,6 +27,7 @@ type certGate struct {
 	hosts   []string
 	mu      sync.RWMutex
 	ready   map[string]bool
+	extra   func(serverName string) *tls.Certificate // certificates kept outside autocert, set before serving
 }
 
 func newCertGate(c Config) *certGate {
@@ -47,6 +48,11 @@ func (g *certGate) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate,
 	// The ACME server's own validation handshake carries no visitor.
 	if len(hello.SupportedProtos) == 1 && hello.SupportedProtos[0] == acme.ALPNProto {
 		return g.manager.GetCertificate(hello)
+	}
+	if g.extra != nil {
+		if cert := g.extra(hello.ServerName); cert != nil {
+			return cert, nil
+		}
 	}
 	g.mu.RLock()
 	ok := g.ready[hello.ServerName]

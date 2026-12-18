@@ -224,6 +224,8 @@ run "startup_script" {
   }
 
   # The edge is given the names edge/server/config.go reads, and no others.
+  # The mock gives both addresses the same value: this checks the wiring, and
+  # that the name servers are the ones the nameserver_records output names.
   assert {
     condition = split("\n", regex("(?s)cat > /etc/miiror/edge\\.env <<'MIIROR_EOF'\n(.*?)\nMIIROR_EOF\n", google_compute_instance.edge.metadata["startup-script"])[0]) == tolist([
       "LISTEN_ADDR=:443",
@@ -234,6 +236,12 @@ run "startup_script" {
       "ACME_HOSTS=miiror.example",
       "ACME_DIRECTORY_URL=https://acme-v02.api.letsencrypt.org/directory",
       "ACME_CACHE_DIR=/var/lib/miiror/acme",
+      "DNS_ADDR=:53",
+      "DNS_ZONE=miiror.example",
+      "DNS_NS=ns1.miiror.example,ns2.miiror.example",
+      "DNS_A=203.0.113.10",
+      "DNS_AAAA=203.0.113.10",
+      "ASN_FILE=/opt/miiror/datasets/ip2asn-combined.tsv.gz",
     ])
     error_message = "edge.env must hold exactly the variables the edge reads, with the paths and ports the unit allows."
   }

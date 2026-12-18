@@ -58,6 +58,24 @@ if grep -nE 'google_service_account_key' "$dir"/*.tf; then
   fail "no service account key may be made"
 fi
 
+# 7. The edge reads each visitor's SYN from a packet socket (edge/tcpfp).
+#    That needs CAP_NET_RAW in both capability lines, and AF_PACKET in the
+#    address family list if the unit ever sets one. Without either the edge
+#    still serves, but the readout quietly loses tcp.
+unit="$dir/files/miiror-edge.service"
+for key in AmbientCapabilities CapabilityBoundingSet; do
+  if ! grep -qE "^$key=(.* )?CAP_NET_RAW( .*)?$" "$unit"; then
+    fail "$key in miiror-edge.service must hold CAP_NET_RAW: the SYN capture needs it"
+  fi
+done
+if grep -qE '^RestrictAddressFamilies=' "$unit" &&
+  ! grep -qE '^RestrictAddressFamilies=(.* )?AF_PACKET( .*)?$' "$unit"; then
+  fail "RestrictAddressFamilies in miiror-edge.service must include AF_PACKET: the SYN capture needs it"
+fi
+if grep -qE '^(PrivateNetwork|PrivateUsers)=(true|yes|on|1)$' "$unit"; then
+  fail "miiror-edge.service must not set PrivateNetwork or PrivateUsers: either takes the SYN capture away"
+fi
+
 if ((failures > 0)); then
   echo "$failures check(s) failed" >&2
   exit 1
