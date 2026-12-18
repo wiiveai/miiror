@@ -23,6 +23,7 @@ The miiror.com client: Vite and TypeScript, no framework, nothing loaded from an
 | `src/sections` | `s01` to `s09`, the footer and the scroll tracker |
 | `src/replay` | the in-memory recorder, the replay and the typing rhythm box |
 | `src/share` | the share card and its 2 buttons |
+| `src/meta` | the Meta export reader for section 08: a zip reader, the parser, the worker and the download guide. The file never leaves the tab |
 | `src/ui` | hud, rail, toast, hesitation label |
 | `src/readout` | the request to `GET /api/readout`, checked against the contract |
 | `src/timing` | section 02, step 2: times the timing servers and narrows the circle. See "Region timing" |
@@ -32,6 +33,7 @@ The miiror.com client: Vite and TypeScript, no framework, nothing loaded from an
 | `fixtures/timings.json` | round-trip times from 5 cities, for the narrowing tests. Modelled for now, not recorded |
 | `fixtures/trackers` | a made-up tracker snapshot the dev server answers on `/data/trackers/` |
 | `fixtures/live.ts` | the dev server's `/api/trace`, `/api/dns/<token>` and `/api/count/<event>`, from `trace.json` and `dns.json` |
+| `fixtures/meta` | a Meta export with made-up businesses, for the tests |
 
 ## The readout
 
