@@ -197,6 +197,7 @@ for (const [app, userAgent] of Object.entries(WEBVIEWS)) {
       const box = (await img.boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(390);
+      expect(Math.abs(box.width - box.height)).toBeLessThan(1); // square, not stretched to the height attribute
       expect(foreign).toEqual([]);
       expect(errors).toEqual([]);
     });

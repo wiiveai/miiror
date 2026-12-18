@@ -1,3 +1,3 @@
 /* The card as an image, for in-app browsers where press and hold is the only way to save it. */
-#cardImg{width:100%;aspect-ratio:1;border-radius:18px;display:block;box-shadow:0 30px 80px -30px rgba(10,10,12,.55);-webkit-touch-callout:default;-webkit-user-select:auto;user-select:auto}
+#cardImg{width:100%;height:auto;aspect-ratio:1;border-radius:18px;display:block;box-shadow:0 30px 80px -30px rgba(10,10,12,.55);-webkit-touch-callout:default;-webkit-user-select:auto;user-select:auto}
 #holdHint{margin-top:2.4rem;font-weight:500;color:var(--fg)}
