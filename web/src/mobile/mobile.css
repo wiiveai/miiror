@@ -1,0 +1,48 @@
+/*
+ * Phone layout, 900 px and narrower. The particle canvas draws only inside the stage's own box (src/mobile/clip.ts),
+ * and a section with no stage gets none, so particles never sit behind body text.
+ * svh is the viewport with the iOS address bar showing, so nothing jumps when it folds away. lvh is the largest it gets.
+ */
+.tiltbtn{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);pointer-events:auto;min-height:44px;padding:0 18px;border:1px solid var(--line);border-radius:999px;background:var(--panel);font:500 12px/1 var(--mono);white-space:nowrap;cursor:pointer}
+
+@media (max-width:900px){
+  :root{--hud-h:calc(env(safe-area-inset-top,0px) + 46px);--pad:max(20px,env(safe-area-inset-left,0px),env(safe-area-inset-right,0px))}
+  html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+  main,footer{z-index:auto}
+  #gl{width:100%;height:100vh;height:100lvh;z-index:3;background:var(--bg);transition:background-color 1s var(--ease)}
+
+  .hud{padding:calc(env(safe-area-inset-top,0px) + 10px) var(--pad) 10px;background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+  .mark{font-size:22px}
+
+  .wrap,.flip .wrap{display:flex;flex-direction:column;padding:0 var(--pad);gap:0}
+  section:has(.stage) .wrap{padding-top:var(--hud-h)}
+  .stage{order:-1;position:sticky;top:var(--hud-h);z-index:4;height:42vh;height:42svh;min-height:250px;margin:0 calc(-1 * var(--pad));pointer-events:none;border-bottom:1px solid var(--line)}
+  #s5 .stage{height:62vh;height:62svh;min-height:400px}
+  .copy{position:relative;z-index:1;min-height:0;padding:5vh 0 12vh;padding:5svh 0 12svh}
+  #s1 .copy,#s7 .copy{padding-top:5svh}
+  .solo .copy{padding:calc(var(--hud-h) + 6svh) 0 12svh}
+
+  .log .row{grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:10px 0}
+  .log .k{display:block;grid-row:1;grid-column:1}
+  .log .t{grid-row:1;grid-column:2}
+  .log .v{grid-row:2;grid-column:1/-1}
+  .log .row.id .v{font-size:clamp(1.15rem,6vw,1.5rem);overflow-wrap:anywhere}
+  .devid{white-space:normal;overflow-wrap:anywhere;font-size:clamp(1.15rem,6.4vw,1.6rem)}
+  .kv td:first-child{width:38%}
+  .btn{min-height:44px}
+  #mini{width:100%;max-width:230px}
+  .handover .theirs{max-height:none;mask-image:none;-webkit-mask-image:none}
+
+  .node,.you{display:block}
+  .node{max-width:7.6rem;white-space:normal;line-height:1.2;overflow-wrap:anywhere;font-size:12px}
+  .node small{font-size:11px}
+  .node small+small{display:none}
+  .node.r{transform:translate(-100%,14px);text-align:right}
+  .node.r.up{transform:translate(-100%,calc(-100% - 14px))}
+  .node.l{transform:translate(0,14px);text-align:left}
+  .node.l.up{transform:translate(0,calc(-100% - 14px))}
+
+  .hes.pausebar{left:50%;top:auto;bottom:calc(env(safe-area-inset-bottom,0px) + 72px);transform:translateX(-50%)}
+  .toast{bottom:calc(env(safe-area-inset-bottom,0px) + 20px)}
+  footer{padding:8vh var(--pad) calc(7vh + env(safe-area-inset-bottom,0px))}
+}

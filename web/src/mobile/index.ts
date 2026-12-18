@@ -1,0 +1,34 @@
+import './mobile.css';
+import { $$, el, reducedMotion } from '../dom';
+import type { Particles } from '../particles';
+import type { Toast } from '../ui/toast';
+import { createTiltReader, permission } from './tilt';
+
+/**
+ * The phone's tilt button. Reading motion needs a press and, on iOS, the browser's own prompt (rule 4).
+ * Once allowed, tilting moves the particle figure. The readings drive the scene and nothing else.
+ */
+export function tiltButton({ particles, toast }: { particles: Particles; toast: Toast }): void {
+  const ask = permission();
+  if (!ask || reducedMotion() || !matchMedia('(pointer:coarse)').matches) return;
+  const buttons = $$('#s1 .stage, #s4 .stage, #s7 .stage').map((stage) => {
+    const b = el('button', 'tiltbtn', 'Tilt to move your reflection');
+    b.type = 'button'; stage.append(b);
+    return b;
+  });
+  const reader = createTiltReader();
+  const onTilt = (e: DeviceOrientationEvent) => {
+    if (e.beta === null || e.gamma === null) return;
+    const t = reader.read(e.beta, e.gamma, screen.orientation?.angle ?? 0);
+    particles.setTilt(t.x, t.y);
+  };
+  const press = async () => {
+    let answer: 'granted' | 'denied' = 'denied';
+    try { answer = await ask(); } catch { /* the prompt was dismissed */ }
+    if (answer !== 'granted') return toast('Your phone said no, so nothing moves.');
+    addEventListener('deviceorientation', onTilt);
+    buttons.forEach((b) => b.remove());
+    toast("Tilt your phone. It's read here in this tab and goes nowhere.");
+  };
+  buttons.forEach((b) => b.addEventListener('click', press));
+}

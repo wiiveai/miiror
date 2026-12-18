@@ -23,6 +23,7 @@ import { createHesitation } from './ui/hesitation';
 import { createHud } from './ui/hud';
 import { createRail } from './ui/rail';
 import { createToast } from './ui/toast';
+import { tiltButton } from './mobile';
 
 document.documentElement.classList.add('js');
 
@@ -58,4 +59,5 @@ live(ctx, sections);
 footer(ctx, Object.values(sections).flatMap((s) => (s.wipe ? [s.wipe] : [])));
 
 particles.resize();
+tiltButton({ particles, toast });
 createTracker(secs, particles, dwell, (sec) => rail.setActive(sec), (id) => sections[id]?.enter?.()).start();
