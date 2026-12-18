@@ -1,9 +1,12 @@
 [Unit]
-Description=miiror edge: TLS, /api/readout, authoritative DNS, traceroute
+Description=miiror edge: TLS on 443, the redirect on 80, /api/readout and the page
 After=network-online.target
 Wants=network-online.target
 # Nothing to run until the first deploy puts a release in place.
 ConditionPathExists=/opt/miiror/current/edge
+# Keep trying for good. The default gives up after 5 quick failures, and this
+# is the only server.
+StartLimitIntervalSec=0
 
 [Service]
 User=miiror
@@ -20,9 +23,16 @@ AmbientCapabilities=CAP_NET_RAW CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_RAW CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
 
-# Its one writable path is /var/lib/miiror, for TLS certificates.
+# It can write 2 folders and nothing else. systemd makes both, owned by miiror.
+#   /var/lib/miiror  ACME_CACHE_DIR is /var/lib/miiror/acme: certificates and
+#                    the ACME account key
+#   /var/log/miiror  LOG_FILE is /var/log/miiror/requests.log. The edge rewrites
+#                    it through requests.log.tmp, so it needs the folder, not
+#                    just the file
 StateDirectory=miiror
 StateDirectoryMode=0700
+LogsDirectory=miiror
+LogsDirectoryMode=0700
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true

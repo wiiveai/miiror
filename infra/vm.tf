@@ -50,13 +50,13 @@ resource "google_compute_instance" "edge" {
     serial-port-enable     = "FALSE"
 
     startup-script = templatefile("${path.module}/files/startup.sh.tftpl", {
-      bucket        = google_storage_bucket.assets.name
-      domain        = var.domain
-      ipv4          = google_compute_address.ipv4.address
-      ipv6          = google_compute_address.ipv6.address
-      log_ttl_hours = var.log_ttl_hours
-      unit_file     = file("${path.module}/files/miiror-edge.service")
-      deploy_script = file("${path.module}/files/miiror-deploy.sh")
+      bucket             = google_storage_bucket.assets.name
+      domain             = var.domain
+      log_ttl_hours      = var.log_ttl_hours
+      acme_directory_url = var.acme_directory_url
+      unit_file          = file("${path.module}/files/miiror-edge.service")
+      deploy_script      = file("${path.module}/files/miiror-deploy.sh")
+      log_ttl_script     = file("${path.module}/files/miiror-log-ttl.sh")
       journald_dropin = templatefile("${path.module}/files/journald.conf.tftpl", {
         # Journal files rotate hourly and a file is dropped once it is older
         # than the limit, so the limit is the TTL less that one hour.

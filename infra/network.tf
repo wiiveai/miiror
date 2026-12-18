@@ -69,6 +69,29 @@ resource "google_compute_firewall" "public" {
   }
 }
 
+# The edge runs a traceroute back to the visitor. Each router on the way
+# answers a probe with an ICMP "time exceeded" packet, and those arrive from
+# routers the edge never sent anything to, so they need a rule of their own.
+# ICMPv6 is also how IPv6 reports a packet too big for a link (path MTU
+# discovery). ICMP has no ports. IPv6's ICMP is IP protocol 58: GCP has no
+# name for it.
+resource "google_compute_firewall" "icmp" {
+  for_each = {
+    ipv4 = { range = "0.0.0.0/0", protocol = "icmp" }
+    ipv6 = { range = "::/0", protocol = "58" }
+  }
+
+  name          = "miiror-edge-icmp-${each.key}"
+  network       = google_compute_network.edge.id
+  direction     = "INGRESS"
+  source_ranges = [each.value.range]
+  target_tags   = ["miiror-edge"]
+
+  allow {
+    protocol = each.value.protocol
+  }
+}
+
 resource "google_compute_firewall" "ssh_iap" {
   name          = "miiror-edge-ssh-iap"
   network       = google_compute_network.edge.id

@@ -1,3 +1,7 @@
 project_id = "miiror-prod"
 region     = "us-central1"
 domain     = "miiror.com"
+
+# Optional. Leave these out to take the defaults.
+# acme_directory_url = "https://acme-staging-v02.api.letsencrypt.org/directory"
+# timing_zones       = ["europe-west1-b", "asia-southeast1-a"]

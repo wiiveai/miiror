@@ -28,3 +28,14 @@ output "github_variables" {
     GCP_WORKLOAD_IDENTITY_PROVIDER = google_iam_workload_identity_pool_provider.github.name
   }
 }
+
+output "timing_addresses" {
+  description = "The static addresses of the extra timing VMs, by region. Empty unless timing_zones is set."
+  value = {
+    for zone, t in local.timing : t.region => {
+      zone = zone
+      ipv4 = google_compute_address.timing_ipv4[zone].address
+      ipv6 = google_compute_address.timing_ipv6[zone].address
+    }
+  }
+}

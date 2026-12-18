@@ -14,27 +14,30 @@ fi
 install -d -m 0755 /opt/miiror /opt/miiror/releases /opt/miiror/datasets
 install -d -m 0750 -g miiror /etc/miiror
 
-# Request logs live in the journal only, for log_ttl_hours.
 install -d -m 0755 /etc/systemd/journald.conf.d
 cat > /etc/systemd/journald.conf.d/miiror.conf <<'MIIROR_EOF'
 ${journald_dropin}
 MIIROR_EOF
 systemctl restart systemd-journald.service
 
+# Every name here is one the edge reads (edge/server/config.go). TLS_CERT_FILE
+# and TLS_KEY_FILE are left out on purpose: they turn ACME off.
 cat > /etc/miiror/edge.env <<'MIIROR_EOF'
-MIIROR_DOMAIN=${domain}
-MIIROR_PUBLIC_IPV4=${ipv4}
-MIIROR_PUBLIC_IPV6=${ipv6}
-MIIROR_LOG_TTL_HOURS=${log_ttl_hours}
-MIIROR_WEB_ROOT=/opt/miiror/current/web
-MIIROR_DATASETS_DIR=/opt/miiror/datasets
-MIIROR_STATE_DIR=/var/lib/miiror
+LISTEN_ADDR=:443
+REDIRECT_ADDR=:80
+STATIC_DIR=/opt/miiror/current/web
+LOG_FILE=/var/log/miiror/requests.log
+LOG_TTL_HOURS=${log_ttl_hours}
+ACME_HOSTS=${domain}
+ACME_DIRECTORY_URL=${acme_directory_url}
+ACME_CACHE_DIR=/var/lib/miiror/acme
 MIIROR_EOF
 chown root:miiror /etc/miiror/edge.env
 chmod 0640 /etc/miiror/edge.env
 
 cat > /etc/miiror/deploy.env <<'MIIROR_EOF'
 MIIROR_BUCKET=${bucket}
+MIIROR_DOMAIN=${domain}
 MIIROR_EOF
 chmod 0644 /etc/miiror/deploy.env
 
@@ -47,7 +50,36 @@ cat > /etc/systemd/system/miiror-edge.service <<'MIIROR_EOF'
 ${unit_file}
 MIIROR_EOF
 
+# The edge prunes its request log while it runs. While it is down, this timer
+# does: see the comment at the top of miiror-log-ttl.
+cat > /usr/local/bin/miiror-log-ttl <<'MIIROR_EOF'
+${log_ttl_script}
+MIIROR_EOF
+chmod 0755 /usr/local/bin/miiror-log-ttl
+
+cat > /etc/systemd/system/miiror-log-ttl.service <<'MIIROR_EOF'
+[Unit]
+Description=miiror: prune the request log while the edge is down
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/miiror-log-ttl
+MIIROR_EOF
+
+cat > /etc/systemd/system/miiror-log-ttl.timer <<'MIIROR_EOF'
+[Unit]
+Description=miiror: prune the request log every 10 minutes while the edge is down
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target
+MIIROR_EOF
+
 systemctl daemon-reload
+systemctl enable --now miiror-log-ttl.timer
 systemctl enable miiror-edge.service
 # A no-op until the first deploy: the unit has ConditionPathExists.
 systemctl restart miiror-edge.service

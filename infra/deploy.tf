@@ -19,8 +19,14 @@ resource "google_iam_workload_identity_pool_provider" "github" {
     "attribute.ref"        = "assertion.ref"
   }
 
-  # Only this repo's main branch gets a token. A pull request or a fork does not.
-  attribute_condition = "assertion.repository == \"${var.github_repository}\" && assertion.ref == \"refs/heads/main\""
+  # Only the deploy workflow, as it stands on this repo's main branch, gets a
+  # token. A pull request or a fork does not, and nor does any other workflow
+  # in the repo, even one that runs on main.
+  attribute_condition = join(" && ", [
+    "assertion.repository == \"${var.github_repository}\"",
+    "assertion.ref == \"refs/heads/main\"",
+    "assertion.workflow_ref == \"${var.github_repository}/${var.deploy_workflow}@refs/heads/main\"",
+  ])
 
   oidc {
     issuer_uri = "https://token.actions.githubusercontent.com"

@@ -52,17 +52,20 @@ jobs:
       - name: tofu test
         run: tofu test
 
-      # A Google load balancer or Cloud CDN would end TLS before the edge and
-      # hide the visitor's handshake.
-      - name: No load balancer, no CDN
-        run: |
-          if grep -rnE --include='*.tf' \
-            'google_compute_(global_)?forwarding_rule|google_compute_(region_)?backend_(service|bucket)|google_compute_(region_)?url_map|google_compute_(region_)?target_[a-z_]*prox(y|ies)|google_compute_(managed_)?ssl_certificate|enable_cdn' .; then
-            echo "::error::infra must not put a load balancer or CDN in front of the edge VM"
-            exit 1
-          fi
+      # No load balancer, no CDN, no IAM grant beyond the 7 listed in the
+      # script, no flow or firewall logs, no service account key.
+      - name: Static checks
+        run: bash tests/static_checks.sh
 
       - name: Shell scripts
         run: |
-          shellcheck files/miiror-deploy.sh
+          shellcheck files/*.sh tests/*.sh
           bash -n files/miiror-deploy.sh
+          bash -n files/miiror-log-ttl.sh
+
+      # Both run against stubs in a temp folder: no network, no root, no GCP.
+      - name: miiror-deploy verifies, health-checks and rolls back
+        run: bash tests/deploy_test.sh
+
+      - name: miiror-log-ttl prunes the request log while the edge is down
+        run: bash tests/log_ttl_test.sh
