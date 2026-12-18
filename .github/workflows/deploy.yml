@@ -1,0 +1,107 @@
+name: deploy
+
+# Builds edge and web, uploads both to the private bucket under
+# releases/<commit sha>/, then has the VM install that release and restart
+# miiror-edge. Google credentials are a short-lived token from Workload
+# Identity Federation. There is no service account key.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - edge/**
+      - web/**
+      - contract/**
+      - pnpm-lock.yaml
+      - .github/workflows/deploy.yml
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Skipped until infra is applied and the repository variables are set.
+    if: vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: edge/go.mod
+          cache-dependency-path: edge/go.sum
+
+      - name: Build edge
+        working-directory: edge
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: amd64
+        run: go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/out/edge" .
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Build web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @miiror/web build
+          tar -czf out/web.tar.gz -C web/dist .
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: out/
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    # Only this job can ask for a Google token, and it runs no code from the
+    # repo or its dependencies.
+    permissions:
+      id-token: write
+    env:
+      RELEASE: gs://${{ vars.GCP_BUCKET }}/releases/${{ github.sha }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: out
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Upload
+        run: |
+          gcloud storage cp out/edge "$RELEASE/edge"
+          gcloud storage cp out/web.tar.gz "$RELEASE/web.tar.gz"
+
+      # miiror-deploy never prints the edge's journal, so no request log line
+      # reaches this run's output.
+      - name: Install and restart miiror-edge
+        run: |
+          gcloud compute ssh miiror-edge \
+            --project "${{ vars.GCP_PROJECT_ID }}" \
+            --zone "${{ vars.GCP_ZONE }}" \
+            --tunnel-through-iap \
+            --ssh-key-expire-after 10m \
+            --quiet \
+            --command "sudo /usr/local/bin/miiror-deploy ${{ github.sha }}"

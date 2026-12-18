@@ -1,0 +1,58 @@
+name: infra
+
+on:
+  pull_request:
+    paths:
+      - infra/**
+      - .github/workflows/infra.yml
+  push:
+    branches: [main]
+    paths:
+      - infra/**
+      - .github/workflows/infra.yml
+
+permissions:
+  contents: read
+
+jobs:
+  tofu:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.10.6
+
+      - name: tofu fmt
+        run: tofu fmt -check -recursive -diff
+
+      # No backend and no credentials: this checks the code, it applies nothing.
+      - name: tofu init
+        run: tofu init -backend=false -input=false -lockfile=readonly
+
+      - name: tofu validate
+        run: tofu validate
+
+      - name: tofu test
+        run: tofu test
+
+      # A Google load balancer or Cloud CDN would end TLS before the edge and
+      # hide the visitor's handshake.
+      - name: No load balancer, no CDN
+        run: |
+          if grep -rnE --include='*.tf' \
+            'google_compute_(global_)?forwarding_rule|google_compute_(region_)?backend_(service|bucket)|google_compute_(region_)?url_map|google_compute_(region_)?target_[a-z_]*prox(y|ies)|google_compute_(managed_)?ssl_certificate|enable_cdn' .; then
+            echo "::error::infra must not put a load balancer or CDN in front of the edge VM"
+            exit 1
+          fi
+
+      - name: Shell scripts
+        run: |
+          shellcheck files/miiror-deploy.sh
+          bash -n files/miiror-deploy.sh

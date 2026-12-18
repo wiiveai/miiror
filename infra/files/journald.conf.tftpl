@@ -1,0 +1,10 @@
+# Written by the miiror startup script. The edge logs requests to the journal
+# and nowhere else, so this cap is the log TTL the footer prints.
+[Journal]
+Storage=persistent
+MaxFileSec=1h
+MaxRetentionSec=${retention_hours}h
+ForwardToSyslog=no
+ForwardToConsole=no
+ForwardToKMsg=no
+ForwardToWall=no

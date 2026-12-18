@@ -1,0 +1,93 @@
+# GitHub Actions deploys with a short-lived token from Workload Identity
+# Federation. There is no service account key anywhere.
+
+resource "google_iam_workload_identity_pool" "github" {
+  workload_identity_pool_id = "github"
+  display_name              = "GitHub Actions"
+
+  depends_on = [google_project_service.enabled]
+}
+
+resource "google_iam_workload_identity_pool_provider" "github" {
+  workload_identity_pool_id          = google_iam_workload_identity_pool.github.workload_identity_pool_id
+  workload_identity_pool_provider_id = "github-oidc"
+  display_name                       = "GitHub OIDC"
+
+  attribute_mapping = {
+    "google.subject"       = "assertion.sub"
+    "attribute.repository" = "assertion.repository"
+    "attribute.ref"        = "assertion.ref"
+  }
+
+  # Only this repo's main branch gets a token. A pull request or a fork does not.
+  attribute_condition = "assertion.repository == \"${var.github_repository}\" && assertion.ref == \"refs/heads/main\""
+
+  oidc {
+    issuer_uri = "https://token.actions.githubusercontent.com"
+  }
+}
+
+resource "google_service_account" "deploy" {
+  account_id   = "miiror-deploy"
+  display_name = "miiror deploy from GitHub Actions"
+
+  depends_on = [google_project_service.enabled]
+}
+
+resource "google_service_account_iam_member" "github_is_deploy" {
+  service_account_id = google_service_account.deploy.name
+  role               = "roles/iam.workloadIdentityUser"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository/${var.github_repository}"
+}
+
+# Upload: new objects under releases/ only. It cannot read the fonts or change
+# a dataset.
+resource "google_storage_bucket_iam_member" "deploy_writes_releases" {
+  bucket = google_storage_bucket.assets.name
+  role   = "roles/storage.objectCreator"
+  member = google_service_account.deploy.member
+
+  condition {
+    title      = "releases-only"
+    expression = "resource.name.startsWith(\"projects/_/buckets/${google_storage_bucket.assets.name}/objects/${local.releases_prefix}\")"
+  }
+}
+
+# Restart: SSH to this one VM through IAP, with sudo, to run miiror-deploy.
+resource "google_iap_tunnel_instance_iam_member" "deploy_tunnels" {
+  instance = google_compute_instance.edge.name
+  zone     = google_compute_instance.edge.zone
+  role     = "roles/iap.tunnelResourceAccessor"
+  member   = google_service_account.deploy.member
+}
+
+resource "google_compute_instance_iam_member" "deploy_logs_in" {
+  instance_name = google_compute_instance.edge.name
+  zone          = google_compute_instance.edge.zone
+  role          = "roles/compute.osAdminLogin"
+  member        = google_service_account.deploy.member
+}
+
+# OS Login asks for this before it lets anyone on to a VM that runs as a
+# service account.
+resource "google_service_account_iam_member" "deploy_uses_edge" {
+  service_account_id = google_service_account.edge.name
+  role               = "roles/iam.serviceAccountUser"
+  member             = google_service_account.deploy.member
+}
+
+# gcloud compute ssh reads the project's metadata before it connects.
+resource "google_project_iam_custom_role" "deploy_lookup" {
+  role_id     = "miirorDeployLookup"
+  title       = "miiror deploy lookup"
+  description = "Lets the deploy workflow read project metadata for gcloud compute ssh."
+  permissions = ["compute.projects.get"]
+
+  depends_on = [google_project_service.enabled]
+}
+
+resource "google_project_iam_member" "deploy_lookup" {
+  project = var.project_id
+  role    = google_project_iam_custom_role.deploy_lookup.id
+  member  = google_service_account.deploy.member
+}

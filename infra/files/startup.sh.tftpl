@@ -1,0 +1,53 @@
+#!/bin/bash
+# Startup script for the miiror edge VM. It runs as root on every boot and is
+# safe to run again: sudo google_metadata_script_runner startup
+#
+# It sets up the user, the unit and the deploy command. It does not fetch the
+# edge binary: the deploy workflow does that through miiror-deploy.
+set -euo pipefail
+
+# The edge's own account. No shell, no home, no sudo.
+if ! id -u miiror >/dev/null 2>&1; then
+  useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin miiror
+fi
+
+install -d -m 0755 /opt/miiror /opt/miiror/releases /opt/miiror/datasets
+install -d -m 0750 -g miiror /etc/miiror
+
+# Request logs live in the journal only, for log_ttl_hours.
+install -d -m 0755 /etc/systemd/journald.conf.d
+cat > /etc/systemd/journald.conf.d/miiror.conf <<'MIIROR_EOF'
+${journald_dropin}
+MIIROR_EOF
+systemctl restart systemd-journald.service
+
+cat > /etc/miiror/edge.env <<'MIIROR_EOF'
+MIIROR_DOMAIN=${domain}
+MIIROR_PUBLIC_IPV4=${ipv4}
+MIIROR_PUBLIC_IPV6=${ipv6}
+MIIROR_LOG_TTL_HOURS=${log_ttl_hours}
+MIIROR_WEB_ROOT=/opt/miiror/current/web
+MIIROR_DATASETS_DIR=/opt/miiror/datasets
+MIIROR_STATE_DIR=/var/lib/miiror
+MIIROR_EOF
+chown root:miiror /etc/miiror/edge.env
+chmod 0640 /etc/miiror/edge.env
+
+cat > /etc/miiror/deploy.env <<'MIIROR_EOF'
+MIIROR_BUCKET=${bucket}
+MIIROR_EOF
+chmod 0644 /etc/miiror/deploy.env
+
+cat > /usr/local/bin/miiror-deploy <<'MIIROR_EOF'
+${deploy_script}
+MIIROR_EOF
+chmod 0755 /usr/local/bin/miiror-deploy
+
+cat > /etc/systemd/system/miiror-edge.service <<'MIIROR_EOF'
+${unit_file}
+MIIROR_EOF
+
+systemctl daemon-reload
+systemctl enable miiror-edge.service
+# A no-op until the first deploy: the unit has ConditionPathExists.
+systemctl restart miiror-edge.service
