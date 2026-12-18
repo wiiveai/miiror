@@ -1,9 +1,17 @@
 // Step 1, with no I/O: joins the site lists to the tracker database and returns the files to write.
 
-const SITE = /^[a-z0-9][a-z0-9-]*(\.[a-z0-9-]+)+$/;
+// A site or tracker domain becomes a file name and a DNS question, so it must be a plain hostname:
+// lowercase letters, digits and hyphens in dot-separated labels of 1 to 63 characters, 253 at most in all.
+// No slash, no backslash, no empty label, so no "." or ".." path segment can come out of it.
+const LABEL = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
+const SITE = new RegExp(`^(?=.{1,253}$)${LABEL}(?:\\.${LABEL})+$`);
+export const isHostname = s => typeof s === 'string' && SITE.test(s);
 const round = n => Math.round(n * 1000) / 1000;
 
-export const sitePath = site => `${site.slice(0, 2)}/${site}.json`;
+export function sitePath(site) {
+  if (!isHostname(site)) throw new Error(`not a hostname, so not a file name: ${JSON.stringify(site)}`);
+  return `${site.slice(0, 2)}/${site}.json`;
+}
 
 /** Indexes the tracker database rows: tracker id -> { company, category, domains }. */
 export function indexDb(db, cfg) {
@@ -12,7 +20,7 @@ export function indexDb(db, cfg) {
   const domains = new Map();
   for (const d of db.tracker_domains) {
     const host = String(d.domain || '').toLowerCase();
-    if (!SITE.test(host)) continue;
+    if (!isHostname(host)) continue;
     if (!domains.has(d.tracker)) domains.set(d.tracker, []);
     domains.get(d.tracker).push(host);
   }
@@ -85,7 +93,7 @@ export function buildSnapshot({ sites, siteTrackers, trackerStats, db, cfg, now 
   const stats = new Map(trackerStats.map(r => [r.tracker, r]));
 
   const order = sites
-    .filter(s => SITE.test(s.site))
+    .filter(s => isHostname(s.site))
     .sort((a, b) => Number(b.popularity) - Number(a.popularity) || a.site.localeCompare(b.site))
     .slice(0, cfg.maxSites);
   const category = new Map(order.map(s => [s.site, s.category]));

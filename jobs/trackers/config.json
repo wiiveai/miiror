@@ -59,7 +59,7 @@
   "signals": {
     "cookie": {
       "column": "cookies",
-      "text": "A cookie that IDs your browser."
+      "text": "A cookie, set or sent back."
     },
     "id": {
       "column": "bad_qs",

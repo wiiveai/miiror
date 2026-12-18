@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parseLine, readCsvAll } from '../lib/csv.mjs';
-import { fetchPinned } from '../lib/download.mjs';
+import { fetchPinned, verifyFile } from '../lib/download.mjs';
 import { placeFromRecord } from '../lib/locate.mjs';
 import { readDump } from '../lib/sqldump.mjs';
 
@@ -45,6 +45,23 @@ test('download: refuses a file whose hash is not the pinned one', async t => {
   await fetchPinned('https://miiror.com/x', file, good, { fetch });
   assert.equal(await readFile(file, 'utf8'), 'hello');
   await assert.rejects(fetchPinned('https://miiror.com/y', join(dir, 'y'), good, { fetch: async () => new Response('', { status: 404 }) }), /HTTP 404/);
+
+  // A missing or malformed pin is a failure, not a pass. Nothing is fetched and nothing is written.
+  calls = 0;
+  for (const pin of [undefined, null, '', 'abc', good.toUpperCase(), good + '0']) {
+    await assert.rejects(fetchPinned('https://miiror.com/z', join(dir, 'z'), pin, { fetch }), /no SHA-256 pin/, String(pin));
+  }
+  await assert.rejects(fetchPinned('http://miiror.com/z', join(dir, 'z'), good, { fetch }), /only https/);
+  assert.equal(calls, 0);
+  await assert.rejects(readFile(join(dir, 'z')));
+  // --write-pins has to ask for an unpinned download by name.
+  await fetchPinned('https://miiror.com/z', join(dir, 'z'), undefined, { fetch, unpinned: true });
+  assert.equal(await readFile(join(dir, 'z'), 'utf8'), 'hello');
+
+  // The same check for a file fetched some other way (the location database).
+  assert.equal(await verifyFile(file, good), good);
+  await assert.rejects(verifyFile(file, 'f'.repeat(64), 'location database'), /location database: sha256 is 2cf24d.*pinned ffff/);
+  for (const pin of [undefined, '', 'abc']) await assert.rejects(verifyFile(file, pin), /no SHA-256 pin/);
 });
 
 test('location record: city, region and country, or nothing', () => {

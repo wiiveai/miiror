@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { buildFrom, writeSnapshot } from '../build.mjs';
+import { buildFrom, insideOut, writeSnapshot } from '../build.mjs';
 import { readJson, siteFiles } from '../lib/io.mjs';
+import { buildSnapshot, isHostname, sitePath } from '../lib/snapshot.mjs';
 import { locateSnapshot } from '../locate.mjs';
 
 const fx = n => fileURLToPath(new URL(`./fixture/${n}`, import.meta.url));
@@ -77,7 +78,7 @@ test('each file lists company, category, what it collects and tracker domains', 
     { id: 'adco', company: 'AdCo', share: 0.9, categories: ['advertising', 'site_analytics'],
       collects: [{ signal: 'cookie', share: 0.6 }, { signal: 'id', share: 0.4 }, { signal: 'page', share: 0.3 }],
       domains: ['adco-ads.example', 'adco-serve.example', 'adco-stats.example'] },
-    { id: 'pixelworks', company: 'Pixelworks Ltd.', share: 0.4, categories: ['site_analytics'],
+    { id: 'pxlexample', company: 'Pxl Example Ltd.', share: 0.4, categories: ['site_analytics'],
       collects: [{ signal: 'cookie', share: 0.25 }], domains: ['pxl.example'] },
     { id: 'chatterbox', company: 'Chatterbox', share: 0.2, categories: ['social_media'],
       collects: [{ signal: 'page', share: 0.12 }], domains: ['chatterbox.example'] },
@@ -129,9 +130,17 @@ test('_meta.json names source, version and licence, and a line the page can prin
 test('no licence that forbids commercial use is pinned', async () => {
   const cfg = await readJson(fileURLToPath(new URL('../config.json', import.meta.url)));
   for (const s of [cfg.source, cfg.names]) assert.ok(!/NC|NonCommercial/i.test(s.licence), s.licence);
-  // The tracker database turned CC BY-NC-SA in June 2023. The pin must stay before that.
-  assert.ok(cfg.names.version < '2023-06', cfg.names.version);
-  assert.match(cfg.names.url, new RegExp(cfg.names.commit));
+  // The tracker database turned CC BY-NC-SA with commit 1083d07 (13 June 2023). The licence was read at
+  // exactly this commit, the last one before that, and at this file hash. A date string in the config
+  // proves nothing, so the commit, the URL built from it and the hash are all held here. Moving any of
+  // them means reading the licence at the new commit first, then changing this test.
+  assert.equal(cfg.names.commit, '3d961e6231e6bec7094fa1436a118d57c54aeae6');
+  assert.equal(cfg.names.url, `https://raw.githubusercontent.com/ghostery/whotracks.me/${cfg.names.commit}/whotracksme/data/assets/trackerdb.sql`);
+  assert.equal(cfg.names.sha256, '061e2a13b5340cf6b86bc0514f097cb2c9f84d78f99705b1a3d5ada919b165df');
+  assert.equal(cfg.names.version, '2022-08-02');
+  // Every download is pinned, and only over https.
+  for (const f of Object.values(cfg.source.files)) assert.match(f.sha256, /^[0-9a-f]{64}$/);
+  assert.match(cfg.source.baseUrl, /^https:\/\//);
 });
 
 test('step 2 writes city and country per company, with DNS stubbed', async t => {
@@ -146,7 +155,7 @@ test('step 2 writes city and country per company, with DNS stubbed', async t => 
     { city: 'Ashburn', region: 'Virginia', country: 'US', countryName: 'United States' }, // 2 domains
     { city: 'Paris', country: 'FR', countryName: 'France' },
   ]);
-  assert.deepEqual(servers.pixelworks, [{ country: 'SG', countryName: 'Singapore' }]); // via www, no city in the database
+  assert.deepEqual(servers.pxlexample, [{ country: 'SG', countryName: 'Singapore' }]); // via www, no city in the database
   assert.equal(servers.chatterbox, undefined); // resolved, but the database has no answer: hidden
 
   const silent = (await readJson(join(out, 'bl', 'blog-2.example.json'))).companies[0];
@@ -170,4 +179,49 @@ test('step 2 can run again on its own output', async t => {
   assert.ok(f.companies.every(c => !('servers' in c))); // stale places are dropped, not kept
   await locateSnapshot(out, stubs());
   assert.equal(await readFile(join(out, 'ne', 'news-1.example.json'), 'utf8'), first);
+});
+
+test('a crafted domain cannot name a file outside the output directory', async t => {
+  const bad = ['..', '../x', '../../etc/passwd', 'a/../../x.example', 'a.example/../../x', '..\\x.example', '/etc/passwd', 'a.example\0', '.example', 'a..example',
+    'a.example.', '-a.example', 'A.example', 'a_b.example', 'a b.example', 'localhost', '', `${'a'.repeat(64)}.example`, `${'a.'.repeat(130)}example`];
+  for (const s of bad) {
+    assert.equal(isHostname(s), false, JSON.stringify(s));
+    assert.throws(() => sitePath(s), /not a hostname/, JSON.stringify(s));
+  }
+  for (const s of ['x.com', 'news-1.example', '0x.example', `${'a'.repeat(63)}.example`]) assert.equal(isHostname(s), true, s);
+
+  // The same names as rows in the source files: none becomes a file, a tracker domain or a DNS question.
+  const cfg = await config();
+  cfg.top = { minCompanies: 1, news: { sites: ['ok.example'] }, shopping: { sites: ['ok.example'] }, social: { sites: ['ok.example'] } };
+  const db = {
+    categories: [{ id: 4, name: 'advertising' }],
+    companies: [{ id: 'adco', name: 'AdCo' }],
+    trackers: [{ id: 'adco_ads', category_id: 4, company_id: 'adco' }],
+    tracker_domains: [{ tracker: 'adco_ads', domain: 'adco-ads.example' }, ...bad.filter(d => d !== 'A.example').map(domain => ({ tracker: 'adco_ads', domain }))], // tracker domains are lowercased first
+  };
+  const sites = ['ok.example', ...bad].map(site => ({ site, category: 'Reference', popularity: '0.5' }));
+  const { files } = buildSnapshot({ sites, siteTrackers: sites.map(s => ({ site: s.site, tracker: 'adco_ads', site_proportion: '0.5' })), trackerStats: [], db, cfg, now: NOW });
+  assert.deepEqual([...files.keys()], ['ok/ok.example.json', '_top.json', '_sites.json', '_meta.json']);
+  assert.deepEqual(files.get('ok/ok.example.json').companies[0].domains, ['adco-ads.example']);
+
+  // And the writer refuses a path that leaves the directory, before it deletes or writes anything.
+  const dir = await mkdtemp(join(tmpdir(), 'trackers-'));
+  t.after(() => rm(dir, { recursive: true }));
+  const out = join(dir, 'out');
+  await writeSnapshot(new Map([['ok/ok.example.json', { site: 'ok.example' }], ['_meta.json', {}]]), out);
+  for (const p of ['../escaped.json', 'ok/../../escaped.json', '/abs/escaped.json', '.', '']) {
+    assert.throws(() => insideOut(out, p), /refusing to write outside/, JSON.stringify(p));
+    await assert.rejects(writeSnapshot(new Map([['ok/fine.json', {}], [p, {}]]), out), /refusing to write outside/);
+  }
+  assert.deepEqual(await readdir(dir), ['out']); // nothing beside it
+  assert.ok(await stat(join(out, 'ok', 'ok.example.json'))); // and the earlier snapshot is still whole
+});
+
+test('the writer only replaces an empty directory or an earlier snapshot', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'trackers-'));
+  t.after(() => rm(dir, { recursive: true }));
+  await mkdir(join(dir, 'src'));
+  await writeFile(join(dir, 'src', 'keep.txt'), 'keep');
+  await assert.rejects(writeSnapshot(new Map([['_meta.json', {}]]), dir), /not a tracker snapshot/);
+  assert.equal(await readFile(join(dir, 'src', 'keep.txt'), 'utf8'), 'keep');
 });

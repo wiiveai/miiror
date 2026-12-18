@@ -5,6 +5,7 @@ import { Resolver } from 'node:dns/promises';
 import { readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { verifyFile } from './lib/download.mjs';
 import { args, readJson, siteFiles, writeJson } from './lib/io.mjs';
 import { addServers, locateDomains, placeFromRecord } from './lib/locate.mjs';
 
@@ -46,10 +47,14 @@ async function main() {
   const o = args(process.argv.slice(2), {
     out: join(root, 'data/trackers'),
     mmdb: process.env.MIIROR_GEO_MMDB || '',
+    'mmdb-sha256': process.env.MIIROR_GEO_MMDB_SHA256 || '',
     dns: '',
     config: join(here, 'config.json'),
   });
   if (!o.mmdb) throw new Error('pass --mmdb <file> or set MIIROR_GEO_MMDB: the location database the edge uses');
+  if (!o['mmdb-sha256']) throw new Error('pass --mmdb-sha256 <hex> or set MIIROR_GEO_MMDB_SHA256: the pinned SHA-256 of that database');
+  // The database is a download too. It is checked against its pin before the parser sees it.
+  const mmdbSha = await verifyFile(o.mmdb, o['mmdb-sha256'], 'location database');
   const cfg = await readJson(o.config);
   const { Reader } = await import('mmdb-lib');
   const reader = new Reader(await readFile(o.mmdb));
@@ -61,7 +66,7 @@ async function main() {
   const geo = await locateSnapshot(o.out, {
     resolve: host => r.resolve4(host).catch(() => r.resolve6(host)),
     lookup: ip => placeFromRecord(reader.get(ip)),
-    geo: { source: `${md.databaseType} ${built}` },
+    geo: { source: `${md.databaseType} ${built}`, sha256: mmdbSha },
     maxServers: cfg.maxServers,
   });
   console.error(`located ${geo.domainsLocated} of ${geo.domains} tracker domains with ${geo.source}`);

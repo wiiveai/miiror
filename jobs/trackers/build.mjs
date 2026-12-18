@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Step 1. Downloads the pinned dataset and writes data/trackers/<first-2-chars>/<site-domain>.json,
 // _top.json, _sites.json and _meta.json. See README.md.
-import { readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readCsvAll } from './lib/csv.mjs';
 import { fetchPinned, sha256 } from './lib/download.mjs';
@@ -26,9 +26,22 @@ export async function buildFrom({ sites, sitesTrackers, trackers, names }, cfg, 
   });
 }
 
+/** The absolute path for one output file. Throws when the relative path would land outside `out`. */
+export function insideOut(out, path) {
+  const base = resolve(out);
+  const full = resolve(base, path);
+  if (path.includes('\0') || !full.startsWith(base + sep)) throw new Error(`refusing to write outside ${base}: ${JSON.stringify(path)}`);
+  return full;
+}
+
 export async function writeSnapshot(files, out) {
+  // Check every path before anything is deleted or written.
+  const targets = [...files].map(([path, value]) => [insideOut(out, path), value]);
+  // The directory is replaced whole. Only replace one that is empty, absent, or an earlier snapshot.
+  const there = await readdir(out).catch(() => []);
+  if (there.length && !there.includes('_meta.json')) throw new Error(`${out} is not empty and is not a tracker snapshot (no _meta.json). Refusing to delete it.`);
   await rm(out, { recursive: true, force: true });
-  for (const [path, value] of files) await writeJson(join(out, path), value);
+  for (const [full, value] of targets) await writeJson(full, value);
 }
 
 async function main() {
@@ -44,7 +57,7 @@ async function main() {
   const paths = {};
   for (const [key, f] of Object.entries(source.files)) {
     const path = f.path.replace('{version}', source.version).replace('{region}', source.region);
-    paths[key] = await fetchPinned(`${source.baseUrl}/${path}`, join(o.cache, path), o['write-pins'] ? null : f.sha256, { log });
+    paths[key] = await fetchPinned(`${source.baseUrl}/${path}`, join(o.cache, path), f.sha256, { log, unpinned: o['write-pins'] });
     if (o['write-pins']) f.sha256 = await sha256(paths[key]);
   }
   paths.names = await fetchPinned(names.url, join(o.cache, `names-${names.commit}.sql`), names.sha256, { log });
