@@ -7,13 +7,14 @@ The Go service on the VM. It ends TLS itself, answers `GET /api/readout` and ser
 - Listens on 443 with its own TLS. Certificates come from ACME (Let's Encrypt by default). Port 80 redirects to HTTPS.
 - Keeps a copy of each connection's raw ClientHello and computes its [JA4](https://github.com/FoxIO-LLC/ja4) from those bytes.
 - Watches the first HTTP/2 frames of each connection and builds the fingerprint `SETTINGS|WINDOW_UPDATE|PRIORITY|pseudo-header order`, for example `1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p` for Chrome.
-- Returns one JSON document per visit that validates against `contract/readout.schema.json`. Today it fills `ip`, `tls`, `h2`, `tcp`, `headers`, `logTtlHours` and `ms`. A field it can't fill is left out.
+- Returns one JSON document per visit that validates against `contract/readout.schema.json`. Today it fills `ip`, `tls`, `h2`, `tcp`, `headers`, `dns.token`, `logTtlHours` and `ms`. A field it can't fill is left out.
 - Serves `web/dist`. Files with a content hash in their name under `/assets/` are cached for a year. Everything else is revalidated.
 - Writes one log line per connection to one file: time, address, JA4, HTTP/2 fingerprint. A timer deletes lines before they reach `LOG_TTL_HOURS`. The file stops taking lines at 64 MiB until a prune makes room, and if a prune fails the file is emptied.
 - Sends `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and a `Content-Security-Policy` on every response. The policy is `default-src 'self'` plus `data:` and `blob:` images and inline style attributes, which is what `web` uses. It names no other host.
 - Takes the visitor's address from the TCP connection only. `X-Forwarded-For` and headers like it are never read.
 - Drops a client that stalls: 10 seconds to finish the TLS handshake and the request headers, 30 seconds for a request, 60 for a response, 2 minutes idle.
-- Makes no outbound request while serving a visit. The only calls out are to the ACME server, from a background task that loads certificates before visitors can use them.
+- Runs the authoritative DNS for the zone when `DNS_A` or `DNS_AAAA` is set, and uses it to see which resolver a visitor's browser asks. See "DNS" below.
+- Makes no outbound request while serving a visit. The only calls out are to the ACME server, from background tasks that load certificates before visitors can use them.
 
 ## Layout
 
@@ -26,6 +27,7 @@ The Go service on the VM. It ends TLS itself, answers `GET /api/readout` and ser
 | `tcpfp` | SYN capture, the OS signatures, hops and handshake round-trip time |
 | `readout` | builds the JSON from one request |
 | `reqlog` | the log file and its expiry |
+| `dns` | the authoritative DNS server, the one-time labels, the resolver's provider, the `*.d` certificate |
 | `server` | routing, static files, ACME, the redirect |
 
 ## Build and test
@@ -52,6 +54,12 @@ All from the environment. These are the exact names the binary reads. It reads n
 | `ACME_CACHE_DIR` | `/var/lib/miiror/acme` | where certificates and the account key are kept |
 | `ACME_EMAIL` | none | optional contact for the ACME account |
 | `TLS_CERT_FILE`, `TLS_KEY_FILE` | none | use a certificate from disk instead of ACME (local runs) |
+| `DNS_A`, `DNS_AAAA` | none | the VM's public addresses. The DNS server runs when either is set, and every name in the zone answers with them |
+| `DNS_ADDR` | `:53` | DNS listener, UDP and TCP |
+| `DNS_ZONE` | `miiror.com` | the zone served. One-time names live under `d.` of it |
+| `DNS_NS` | `ns1.` and `ns2.` of the zone | comma-separated name servers. The first is the SOA's primary |
+| `DNS_CAA` | `letsencrypt.org` | comma-separated CAs allowed to issue. Change it with `ACME_DIRECTORY_URL` |
+| `ASN_FILE` | none | address-to-network table, the `ip2asn-combined.tsv` or `.tsv.gz` from iptoasn.com. Read at start and again when the file changes. Without it no provider is named |
 
 Run it locally with a throwaway certificate:
 
@@ -62,6 +70,58 @@ LISTEN_ADDR=127.0.0.1:8443 REDIRECT_ADDR=127.0.0.1:8080 LOG_FILE=./requests.log 
   TLS_CERT_FILE=cert.pem TLS_KEY_FILE=key.pem STATIC_DIR=../web/dist ./edge
 curl -k https://localhost:8443/api/readout
 ```
+
+## DNS
+
+Section 03's "[Provider] sees every site you visit" needs to know which resolver the visitor's browser uses. A page can't ask that, so the edge watches it happen:
+
+1. The readout carries `dns.token`, a random label signed with a key that exists only in the running process.
+2. The page fetches `https://<token>.d.miiror.com/x`. The browser asks its resolver for the name, and the resolver asks this server. The fetch itself gets an empty 204.
+3. The server notes the address the question came from against that label, in memory, for 60 seconds. It is never written to the log or anywhere else. Labels the process didn't issue in the last 60 seconds are answered and not noted. A label is noted once: a second question for the same name changes nothing.
+4. `GET /api/dns/<token>` waits up to 3 seconds for the lookup, then returns `{"provider": "...", "resolverMasked": "203.0.113.x"}`, or 204 if no resolver has asked. The first 200 uses the token up and the server drops the address then. A token that is unknown, older than 60 seconds or already read is a 404.
+
+The token is the only thing that guards the result. There is no cookie and no check of the caller's address: a phone can move between Wi-Fi and mobile data between the readout and the result. The token is 64 random bits plus a 64-bit signature, made new for every readout and sent over TLS to that visitor only, so it can't be guessed. The visitor's own resolver and network see the label in the DNS question. With it they could read one thing, once: the resolver's masked address, which is their own.
+
+The table of noted lookups holds at most 100,000 entries. When it is full, new lookups are answered and not noted until entries expire.
+
+`provider` comes from the network number of the resolver's address in `ASN_FILE`: AS13335 is Cloudflare, AS15169 Google, AS19281 Quad9, AS36692 OpenDNS, AS34939 NextDNS. Any other network is named by its owner in that file, which for most visitors is their ISP. An address the file doesn't have gets no `provider`.
+
+The zone itself is small: SOA, NS and CAA at the apex, A and AAAA for the apex, the name servers, every name in `ACME_HOSTS` and anything under `d.`. `_acme-challenge` TXT records exist only while a certificate is being ordered: the certificate for `*.d.miiror.com` can only be proved over DNS, so the edge orders it with dns-01 in the background, publishes the record itself, and keeps the certificate next to the others in `ACME_CACHE_DIR`.
+
+So that the server can't be aimed at someone else:
+
+- Response rate limiting is always on: 20 UDP responses a second, 40 in a burst, per source /24 (IPv4) or /56 (IPv6). Over that, every second packet gets its own question back with the truncated bit and no records, and the others get nothing. A real resolver retries over TCP.
+- The limiter tracks at most 50,000 networks. When the table is full, a network it has no room for is treated as over its limit. It is never emptied to make room: that would give every source a fresh burst.
+- Over UDP, only a real answer from the zone is ever bigger than the question. A refusal, an error and a truncated reply are at most the size of what was sent, or are not sent.
+- `ANY`, `AXFR` and `IXFR` are refused, as is any name outside the zone. It never recurses and never sets the "recursion available" bit.
+- A UDP answer is at most 1232 bytes, or 512 without EDNS. A bigger one is sent empty with the truncated bit. Packets that are themselves answers, or come from a source port below 1024, are dropped.
+- TCP takes 128 connections at a time and 16 of them from one /24 or /56, 16 questions each, 5 seconds idle, 1024 bytes a question.
+- Names are compared the way DNS does it, in ASCII. Packet parsing is fuzzed: `go test ./dns -fuzz FuzzHandle`. A panic in the handler drops that one packet and leaves the rest of the edge running.
+
+### Delegation
+
+The registrar points the whole of `miiror.com` at this server. Register 2 nameserver (glue) records there and set them as the domain's nameservers:
+
+| Nameserver | IPv4 glue | IPv6 glue |
+|---|---|---|
+| `ns1.miiror.com` | the value of `DNS_A` | the value of `DNS_AAAA` |
+| `ns2.miiror.com` | the value of `DNS_A` | the value of `DNS_AAAA` |
+
+Both names are this one machine. The glue has to equal `DNS_A` and `DNS_AAAA` exactly, because the zone answers `ns1` and `ns2` with those same addresses, and the names have to equal `DNS_NS`. Set no DS record: the zone is not signed. `infra/README.md` step 7 has the order to do it in.
+
+What the zone answers once delegated:
+
+| Name | Records |
+|---|---|
+| `miiror.com` | SOA, NS (`DNS_NS`), CAA (`0 issue` for each of `DNS_CAA`), A (`DNS_A`), AAAA (`DNS_AAAA`) |
+| each name in `DNS_NS` and `ACME_HOSTS` | A, AAAA |
+| `<anything>.d.miiror.com` | A, AAAA |
+| `_acme-challenge.d.miiror.com` | TXT, only while the `*.d` certificate is being ordered |
+| anything else in the zone | NXDOMAIN with the SOA |
+
+That is what ACME needs. The certificates for `ACME_HOSTS` are proved over TLS on 443 or HTTP on 80, which needs the A and AAAA records and a CAA answer. The `*.d.miiror.com` certificate is proved with the TXT record. The CA finds no CAA at `d.miiror.com` or `www`, climbs to the apex and finds its own name there.
+
+When the DNS server is on, the `Content-Security-Policy` gains `connect-src 'self' https://*.d.miiror.com` so the page can make the fetch in step 2.
 
 ## `tls.real` and `tls.match`
 

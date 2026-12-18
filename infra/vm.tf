@@ -52,6 +52,8 @@ resource "google_compute_instance" "edge" {
     startup-script = templatefile("${path.module}/files/startup.sh.tftpl", {
       bucket             = google_storage_bucket.assets.name
       domain             = var.domain
+      ipv4               = google_compute_address.ipv4.address
+      ipv6               = google_compute_address.ipv6.address
       log_ttl_hours      = var.log_ttl_hours
       acme_directory_url = var.acme_directory_url
       unit_file          = file("${path.module}/files/miiror-edge.service")

@@ -20,8 +20,12 @@ ${journald_dropin}
 MIIROR_EOF
 systemctl restart systemd-journald.service
 
-# Every name here is one the edge reads (edge/server/config.go). TLS_CERT_FILE
-# and TLS_KEY_FILE are left out on purpose: they turn ACME off.
+# Every name here is one the edge reads (edge/server/config.go and dns.go).
+# TLS_CERT_FILE and TLS_KEY_FILE are left out on purpose: they turn ACME off.
+# DNS_A and DNS_AAAA are the VM's static public addresses. They turn the
+# authoritative DNS server on, and every name in the zone answers with them.
+# The edge can't learn them from its sockets: GCP hands the VM a private IPv4
+# address and translates. DNS_NS must match the nameserver_records output.
 cat > /etc/miiror/edge.env <<'MIIROR_EOF'
 LISTEN_ADDR=:443
 REDIRECT_ADDR=:80
@@ -31,6 +35,12 @@ LOG_TTL_HOURS=${log_ttl_hours}
 ACME_HOSTS=${domain}
 ACME_DIRECTORY_URL=${acme_directory_url}
 ACME_CACHE_DIR=/var/lib/miiror/acme
+DNS_ADDR=:53
+DNS_ZONE=${domain}
+DNS_NS=ns1.${domain},ns2.${domain}
+DNS_A=${ipv4}
+DNS_AAAA=${ipv6}
+ASN_FILE=/opt/miiror/datasets/ip2asn-combined.tsv.gz
 MIIROR_EOF
 chown root:miiror /etc/miiror/edge.env
 chmod 0640 /etc/miiror/edge.env
