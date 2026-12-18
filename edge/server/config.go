@@ -23,6 +23,7 @@ type Config struct {
 	Addr         string // HTTPS listener, LISTEN_ADDR
 	RedirectAddr string // plain HTTP listener that redirects, REDIRECT_ADDR
 	StaticDir    string // built client, STATIC_DIR
+	TrackersDir  string // the tracker snapshot behind /data/trackers/, TRACKERS_DIR. Empty: the route is a 404
 	LogFile      string // the one request log, LOG_FILE
 	LogTTLHours  int    // LOG_TTL_HOURS
 	GeoDir       string // location, ASN and anonymizer files, GEO_DIR. Empty: no lookups
@@ -34,6 +35,7 @@ type Config struct {
 
 	// Certificates come from ACME for these hosts...
 	ACMEHosts        []string // ACME_HOSTS, comma separated
+	TimingHosts      []string // TIMING_HOSTS, comma separated, see timing.go
 	ACMEDirectoryURL string   // ACME_DIRECTORY_URL
 	ACMECacheDir     string   // ACME_CACHE_DIR
 	ACMEEmail        string   // ACME_EMAIL, optional
@@ -67,6 +69,7 @@ func FromEnv() (Config, error) {
 		Addr:             env("LISTEN_ADDR", ":443"),
 		RedirectAddr:     env("REDIRECT_ADDR", ":80"),
 		StaticDir:        env("STATIC_DIR", "web/dist"),
+		TrackersDir:      os.Getenv("TRACKERS_DIR"),
 		LogFile:          env("LOG_FILE", "/var/log/miiror/requests.log"),
 		ACMEDirectoryURL: env("ACME_DIRECTORY_URL", LetsEncryptProduction),
 		ACMECacheDir:     env("ACME_CACHE_DIR", "/var/lib/miiror/acme"),
@@ -98,6 +101,9 @@ func FromEnv() (Config, error) {
 		return c, fmt.Errorf("set both TLS_CERT_FILE and TLS_KEY_FILE, or neither")
 	}
 	if c.DNS, err = dnsFromEnv(); err != nil {
+		return c, err
+	}
+	if c.TimingHosts, err = timingFromEnv(c.DNS.Zone); err != nil {
 		return c, err
 	}
 	if c.CertFile == "" && len(c.ACMEHosts) == 0 {

@@ -1,0 +1,33 @@
+# The whole timing service: GET /t answers an empty 204, and that is all.
+# It writes no access log and no error log, reads no cookie and sets none.
+user nginx;
+worker_processes 1;
+error_log /dev/null crit;
+pid /tmp/nginx.pid;
+
+events {
+  worker_connections 512;
+}
+
+http {
+  access_log off;
+  server_tokens off;
+  keepalive_timeout 30s;
+
+  server {
+    listen 8080;
+
+    location = /t {
+      if ($request_method !~ ^(GET|HEAD)$) {
+        return 405;
+      }
+      add_header Access-Control-Allow-Origin "https://${domain}" always;
+      add_header Cache-Control "no-store" always;
+      return 204;
+    }
+
+    location / {
+      return 404;
+    }
+  }
+}

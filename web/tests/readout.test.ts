@@ -59,15 +59,22 @@ describe('rows that need the edge', () => {
     expect(employer(null)).toBeNull();
   });
   it('hide the employer and DNS reveals with no readout', () => {
-    const keys = (readout: Readout | null) => buildSays({ signals: { ...signals, battery: { level: .5, charging: false } }, readout }).map((s) => s[0]);
-    expect(keys(full).slice(0, 2)).toEqual(['network owner', 'DNS provider']);
+    const keys = (readout: Readout | null, dns?: string | null) => buildSays({ signals: { ...signals, battery: { level: .5, charging: false } }, readout }, dns).map((s) => s[0]);
+    expect(keys(full, 'Example DNS').slice(0, 2)).toEqual(['network owner', 'DNS provider']);
+    expect(keys(full)).not.toContain('DNS provider');
+    expect(keys({ v: 1, ms: 1, dns: { provider: 'Example DNS' } }), 'a provider in the readout itself is not the lookup').not.toContain('DNS provider');
     expect(keys(null)).not.toContain('network owner');
     expect(keys(null)).not.toContain('DNS provider');
     expect(keys({ v: 1, ms: 1 })[0]).toBe('incognito');
   });
   it('escape what the edge sends before it goes into the page', () => {
-    const says = buildSays({ signals, readout: { v: 1, ms: 1, dns: { provider: '<img src=x>' } } });
+    const says = buildSays({ signals, readout: { v: 1, ms: 1 } }, '<img src=x>');
     expect(says[0][1]).toBe('&lt;img src=x&gt; sees every site you visit.');
+  });
+  it('name the dataset behind the DNS provider, when the readout names one', () => {
+    const how = (readout: Readout) => buildSays({ signals, readout }, 'Example DNS').find((s) => s[0] === 'DNS provider')?.[2];
+    expect(how({ v: 1, ms: 1, geo: { source: 'Example <DB> 2026-12' } })).toContain('We name its network from Example &lt;DB&gt; 2026-12.');
+    expect(how({ v: 1, ms: 1 })).not.toContain('We name its network');
   });
   it('label the age as a guess', () => {
     expect(buildSays({ signals, readout: null }).find((s) => s[0] === 'speed test')?.[3]).toBe('A GUESS');
