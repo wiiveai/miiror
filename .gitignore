@@ -1,0 +1,10 @@
+node_modules/
+dist/
+*.otf
+*.woff
+*.woff2
+*.ttf
+*.mmdb
+.env*
+.terraform/
+*.tfstate*
