@@ -4,6 +4,8 @@ import { asked } from '../ui/asked';
 import type { Ctx, Section } from './ctx';
 
 const km = (n: number): string => String(n >= 10 ? Math.round(n) : Math.round(n * 10) / 10);
+/** "1 hop", "6 hops". */
+const hopCount = (n: number): string => `${n} hop${n === 1 ? '' : 's'}`;
 
 /** The particle layer calls this each frame the map is up, to size the dashed ring around the visitor. */
 export function sizeRing(diameterPx: number): void {
@@ -29,6 +31,8 @@ export function s02({ signals: S, readout, hud, particles, recorder }: Ctx): Sec
   const stepNet = $('#stepNet'), stepTime = $('#stepTime'), stepGeo = $('#stepGeo');
   const ring = $('#ring'), label = $('#ringLabel'), msg = $('#geoMsg'), btn = $<HTMLButtonElement>('#geoBtn');
   let best: number | null = null;
+  /** True once the browser has answered. The 2 coarser steps may arrive later, and must not draw over it. */
+  let precise = false;
 
   /** n: 1 network guess, 2 timing, 3 the browser's own answer. */
   const narrow = (n: 1 | 2 | 3, text: string) => {
@@ -47,7 +51,7 @@ export function s02({ signals: S, readout, hud, particles, recorder }: Ctx): Sec
   }
   if (tcp?.hops != null) {
     $('#route').hidden = false;
-    const rows: [string, string, string][] = [['1', 'miiror edge', ''], ['', `${tcp.hops} hops in between`, 'a guess'], ['', 'You', rtt != null ? `${km(rtt)} ms away` : '']];
+    const rows: [string, string, string][] = [['1', 'miiror edge', ''], ['', `${hopCount(tcp.hops)} in between`, 'a guess'], ['', 'You', rtt != null ? `${km(rtt)} ms away` : '']];
     $('#hops').innerHTML = rows.map((r) => `<li><span>${r[0]}</span><b>${esc(r[1])}</b><span>${esc(r[2])}</span></li>`).join('');
   }
   $('#vpn').textContent = vpnLine(S.city, readout);
@@ -59,6 +63,7 @@ export function s02({ signals: S, readout, hud, particles, recorder }: Ctx): Sec
     // Only the accuracy is read. The coordinates aren't kept, drawn or sent.
     navigator.geolocation.getCurrentPosition((pos) => {
       S.geoSecs = ((performance.now() - recorder.t0) / 1000).toFixed(0);
+      precise = true;
       narrow(3, `± ${Math.max(1, Math.round(pos.coords.accuracy))} m`);
       $$('#steps li').forEach((li) => li.classList.add('on')); $('#pin').classList.add('on');
       msg.textContent = `There you are, ${((performance.now() - t) / 1000).toFixed(1)} seconds after you said yes. This position stays in this tab.`;
@@ -74,13 +79,13 @@ export function s02({ signals: S, readout, hud, particles, recorder }: Ctx): Sec
   return {
     enter() {
       hud.read('clock against network');
-      if (radius != null) { best = radius; stepNet.classList.add('on'); narrow(1, `± ${km(radius)} km`); hud.read('network location'); }
+      if (radius != null) { best = radius; stepNet.classList.add('on'); if (!precise) narrow(1, `± ${km(radius)} km`); hud.read('network location'); }
       if (rtt == null || dist == null) return;
       setTimeout(() => {
         stepTime.classList.add('on'); hud.read('round-trip time');
-        $('#pings').textContent = [`${km(rtt)} ms round trip`, tcp?.hops != null ? `${tcp.hops} hops, a guess` : ''].filter(Boolean).join(' · ');
+        $('#pings').textContent = [`${km(rtt)} ms round trip`, tcp?.hops != null ? `${hopCount(tcp.hops)}, a guess` : ''].filter(Boolean).join(' · ');
         if (tcp?.hops != null) hud.read('hop count');
-        if (best == null || dist < best) { best = dist; narrow(2, `≈ ${km(dist)} km`); }
+        if (best == null || dist < best) { best = dist; if (!precise) narrow(2, `≈ ${km(dist)} km`); }
       }, reducedMotion() ? 0 : 1800);
     },
   };

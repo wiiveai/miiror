@@ -60,9 +60,12 @@ describe('guardrail 1: what the visitor generates stays in the browser', () => {
 describe('guardrail 3: a guess is labelled, a missing signal is hidden', () => {
   it('prints the hop count only with "a guess" beside it', () => {
     const s02 = src('src/sections/s02.ts');
-    const shown = [...s02.matchAll(/\$\{tcp\.hops\}[^`]*`[^\n\]]*/g)].map((m) => m[0]);
-    expect(shown.length).toBeGreaterThanOrEqual(2);
+    const shown = [...s02.matchAll(/\$\{hopCount\(tcp\.hops\)\}[^`]*`[^\n\]]*/g)].map((m) => m[0]);
+    expect(shown).toHaveLength(2);
     for (const line of shown) expect(line).toMatch(/a guess/);
+    // Those 2 are the only places the count is printed, here or anywhere.
+    expect(s02.match(/\$\{[^}]*hops[^}]*\}/g)).toHaveLength(2);
+    expect(naming(/\$\{[^}]*\bhops\b[^}]*\}/)).toEqual(['src/sections/s02.ts']);
   });
   it('prints the distance from timing only as approximate', () => {
     expect(src('src/sections/s02.ts')).toMatch(/\$\{km\(dist\)\} km\. That's approximate\./);

@@ -42,6 +42,11 @@ describe('numbers out of range', () => {
   it('drops a log lifetime the footer could not print honestly', () => {
     for (const logTtlHours of [0, -24, 1e6, 1.5]) expect(parseReadout({ ...base, logTtlHours })).toEqual(base);
   });
+  it('drops a radius, a distance or a round trip so small the page would print it as 0', () => {
+    expect(parseReadout({ ...base, geo: { ...geo, radiusKm: .02 } })?.geo).not.toHaveProperty('radiusKm');
+    expect(parseReadout({ ...base, tcp: { rttMs: .04, distanceKm: .01 } })?.tcp).toEqual({});
+    expect(parseReadout({ ...base, geo: { ...geo, radiusKm: .05 }, tcp: { rttMs: .05, distanceKm: .05 } })).toMatchObject({ geo: { radiusKm: .05 }, tcp: { rttMs: .05, distanceKm: .05 } });
+  });
   it('drops numbers that JSON cannot carry but a bug could', () => {
     const out = parseReadout({ ...base, geo: { ...geo, radiusKm: NaN, lat: Infinity }, tcp: { hops: NaN, rttMs: -Infinity } });
     expect(out?.geo).toEqual({ city: 'Dallas', country: 'United States', source: geo.source });

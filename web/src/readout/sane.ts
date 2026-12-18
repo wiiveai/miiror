@@ -12,6 +12,8 @@ const MAX_KM = 20_040;
 /** The longest any name, address or signature on the page needs. The longest real one is the HTTP/2 fingerprint. */
 const MAX_TEXT = 200;
 const MAX_LIST = 32;
+/** The page prints distances and times to 1 decimal place. Anything smaller would print as "0 km" or "0 ms". */
+const MIN_SHOWN = .05;
 
 type Bag = Record<string, unknown>;
 const isBag = (v: unknown): v is Bag => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -47,7 +49,7 @@ export function sane(readout: Readout): Readout {
   const geo = r.geo;
   range(geo, 'lat', -90, 90);
   range(geo, 'lon', -180, 180);
-  range(geo, 'radiusKm', 0, MAX_KM, true);
+  range(geo, 'radiusKm', MIN_SHOWN, MAX_KM);
   if (isBag(geo)) {
     // Half a coordinate is no position.
     if (!('lat' in geo) || !('lon' in geo)) { delete geo.lat; delete geo.lon; }
@@ -58,8 +60,8 @@ export function sane(readout: Readout): Readout {
   const tcp = r.tcp;
   // 0 hops would mean the visitor is the edge. It's a TTL the guess got wrong, so there's nothing to show.
   range(tcp, 'hops', 1, 255);
-  range(tcp, 'rttMs', 0, 60_000, true);
-  range(tcp, 'distanceKm', 0, MAX_KM, true);
+  range(tcp, 'rttMs', MIN_SHOWN, 60_000);
+  range(tcp, 'distanceKm', MIN_SHOWN, MAX_KM);
 
   range(r.network, 'asn', 1, 4_294_967_295);
   range(r, 'logTtlHours', 1, 8760);

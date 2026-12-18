@@ -8,7 +8,7 @@ test.use({ viewport: { width: 1440, height: 900 } });
 
 const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: typeof body === 'string' ? body : JSON.stringify(body) });
 /** Text that must never reach the page, whatever the edge sends. */
-const NONSENSE = /undefined|NaN|Infinity|\[object|-\d+(\.\d+)? (km|ms|hops|hours?)\b|\b0 hops|null/;
+const NONSENSE = /undefined|NaN|Infinity|\[object|-\d+(\.\d+)? (km|ms|hops|hours?)\b|(^|[^.\d])0 (km|ms|hops?|hours?)\b|\b1 hops\b|null/;
 
 const BODIES: [name: string, fulfil: ReturnType<typeof json> | 'abort' | 'hang'][] = [
   ['a network error', 'abort'],
@@ -114,4 +114,29 @@ test('the hop count is labelled a guess, and "permissions asked" counts the prom
   await expect(page.locator('#pings')).toHaveText(/6 hops, a guess/);
   await page.locator('#geoBtn').click();
   await expect(page.locator('#permN')).toHaveText('1');
+});
+
+test('numbers too small to print hide their row instead of showing "0 km"', async ({ page }) => {
+  await page.route('**/api/readout', (route) => route.fulfill(json({ ...fixture, geo: { ...fixture.geo, radiusKm: .02 }, tcp: { hops: 1, rttMs: .04, distanceKm: .01 } })));
+  await load(page);
+  await tour(page, 150);
+  for (const sel of ['#stepNet', '#stepTime']) await expect(page.locator(sel)).toBeHidden();
+  await expect(page.locator('#ring')).not.toHaveClass(/on/);
+  await expect(page.locator('#route')).toContainText('1 hop in between');
+  expect(await page.locator('main').innerText()).not.toMatch(NONSENSE);
+});
+
+test('once the browser has answered, the coarser steps never draw over the exact ring', async ({ page, context }) => {
+  await context.grantPermissions(['geolocation']);
+  await context.setGeolocation({ latitude: 0, longitude: 0, accuracy: 12 });
+  await load(page);
+  // Pressed before section 02 is entered: its network step and, 1.8 s later, its timing step are still to come.
+  await page.locator('#geoBtn').evaluate((el: HTMLElement) => el.click());
+  await expect(page.locator('#ringLabel')).toHaveText('± 12 m');
+  await page.locator('#s2').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  await page.mouse.wheel(0, 300);
+  await expect(page.locator('#stepNet')).toHaveClass(/on/);
+  await expect(page.locator('#pings')).toHaveText(/ms round trip/, { timeout: 5000 });
+  await page.waitForTimeout(300);
+  await expect(page.locator('#ringLabel')).toHaveText('± 12 m');
 });
