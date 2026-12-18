@@ -5,6 +5,9 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/wiiveai/miiror/edge/counts"
+	"github.com/wiiveai/miiror/edge/tcpfp"
 )
 
 // ACME directories. Use staging while testing a deploy, so mistakes don't
@@ -33,6 +36,13 @@ type Config struct {
 	// ...unless a certificate is given on disk (local runs and tests).
 	CertFile string // TLS_CERT_FILE
 	KeyFile  string // TLS_KEY_FILE
+
+	DNS DNSConfig // DNS_* and ASN_FILE, see dns.go
+	// TCP is not read from the environment: Run sets it when the SYN
+	// capture starts. Nil leaves tcp out of the readout.
+	TCP    *tcpfp.Sniffer
+	Counts counts.Config // COUNTS_FILE, STATS_TOKEN, RARITY_SALT_DAYS
+	Store  *counts.Store // opened by Run. nil turns counting off
 }
 
 // maxLogTTLHours is a year. Far past it the TTL overflows a time.Duration
@@ -82,8 +92,12 @@ func FromEnv() (Config, error) {
 	if (c.CertFile == "") != (c.KeyFile == "") {
 		return c, fmt.Errorf("set both TLS_CERT_FILE and TLS_KEY_FILE, or neither")
 	}
+	if c.DNS, err = dnsFromEnv(); err != nil {
+		return c, err
+	}
 	if c.CertFile == "" && len(c.ACMEHosts) == 0 {
 		return c, fmt.Errorf("ACME_HOSTS is empty and no certificate file is set")
 	}
-	return c, nil
+	c.Counts, err = counts.FromEnv()
+	return c, err
 }

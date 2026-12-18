@@ -31,15 +31,35 @@
       "match": { "type": "boolean" } } },
     "h2": { "type": "object", "additionalProperties": false, "properties": { "fingerprint": { "type": "string" } } },
     "tcp": { "type": "object", "additionalProperties": false, "properties": {
-      "os": { "type": "string" }, "hops": { "type": "integer" }, "rttMs": { "type": "number" },
-      "distanceKm": { "type": "number", "description": "Rough, from round-trip time. The page labels it approximate." } } },
+      "os": { "type": "string", "description": "Operating system family the SYN packet matches, p0f style: Windows, Linux, Android, macOS, iOS, or \"macOS or iOS\" when the packet can't split the two (every current release). Left out when no signature fits. A match on a signature, not proof: the page labels it a guess." },
+      "hops": { "type": "integer", "minimum": 0, "description": "Routers between the visitor and the edge: a guess at the TTL their packet started with (64, 128 or 255) minus the TTL it arrived with. The page labels it a guess." },
+      "rttMs": { "type": "number", "exclusiveMinimum": 0, "description": "Round-trip time of the TCP handshake, in milliseconds." },
+      "distanceKm": { "type": "number", "exclusiveMinimum": 0, "description": "Rough, from round-trip time: rttMs * 67 (light in fibre, one way, over a route 1.5 times the straight line), to 2 significant figures. Approximate: it runs high on slow access links and is never a position. The page labels it approximate." } } },
     "dns": { "type": "object", "additionalProperties": false, "properties": {
-      "token": { "type": "string", "description": "One-time label. The page fetches https://<token>.d.miiror.com/x, then GET /api/dns/<token>." },
-      "provider": { "type": "string" }, "resolverMasked": { "type": "string" } } },
+      "token": { "type": "string", "description": "One-time label, random per readout. The page fetches https://<token>.d.miiror.com/x, then GET /api/dns/<token>. Left out when the edge runs no DNS." },
+      "provider": { "type": "string", "description": "Who runs the resolver, from its network number: Cloudflare, Google, Quad9, OpenDNS, NextDNS, or the network owner's name (the ISP). Not in the readout: returned by GET /api/dns/<token> once the lookup has arrived, and left out when the network is unknown." },
+      "resolverMasked": { "type": "string", "description": "The resolver's address, masked like ip.masked. Not in the readout: returned by GET /api/dns/<token>, which answers 204 until the lookup arrives." } } },
+    "route": { "type": "object", "additionalProperties": false,
+      "description": "Not in /api/readout. GET /api/trace returns { v, ms, route }: the hops from the edge to the address the request came from. It takes no parameter. It answers within 4 s with the hops it has, and 429 with Retry-After after 1 trace per address per 10 minutes or while 20 traces are running.",
+      "properties": {
+        "reached": { "type": "boolean", "description": "True when the visitor's own address answered. False when the trace ran out of time or the address stays silent." },
+        "hops": { "type": "array", "description": "Nearest the edge first. A router that did not answer is left out, so n can skip. The last hop is always the visitor.", "items": {
+          "type": "object", "additionalProperties": false, "not": { "required": ["you", "addrMasked"] }, "properties": {
+            "n": { "type": "integer", "minimum": 1, "description": "Hops from the edge. Missing on the last hop when reached is false." },
+            "addrMasked": { "type": "string", "description": "The router's address, masked like ip.masked. Never present on the last hop." },
+            "owner": { "type": "string", "description": "Network owner from edge/geo. Left out when unknown." },
+            "city": { "type": "string", "description": "City from edge/geo. Left out when unknown." },
+            "rttMs": { "type": "number", "description": "Round trip from the edge to this hop, in milliseconds." },
+            "you": { "const": true, "description": "Only on the last hop: the visitor. It has no address, owner or city." } } } } } },
     "headers": { "type": "object", "additionalProperties": false, "properties": {
       "languages": { "type": "array", "items": { "type": "string" } },
       "referrerHost": { "type": "string" }, "gpc": { "type": "boolean" },
       "platform": { "type": "string" }, "model": { "type": "string" }, "browser": { "type": "string" } } },
-    "logTtlHours": { "type": "integer", "description": "How long the edge keeps request logs. The footer prints this number." }
+    "logTtlHours": { "type": "integer", "description": "How long the edge keeps request logs. The footer prints this number." },
+    "rarity": { "type": "object", "additionalProperties": false, "required": ["salt", "rotatesDays"],
+      "description": "For the opt-in rarity count. Nothing is sent unless the visitor presses the button. Then the page sends POST /api/rarity with the JSON body {\"salt\", \"hash\"}, where hash is the lowercase hex SHA-256 of salt + \":\" + the fingerprint hash, computed in the browser. The edge answers {\"same\", \"total\"}: how many times that hash was sent and how many hashes were sent in all since the salt last rotated. It stores those counts and nothing else. 409 means the salt rotated: fetch the readout again.",
+      "properties": {
+        "salt": { "type": "string", "pattern": "^[0-9a-f]{32}$", "description": "Public and the same for every visitor. Replaced every rotatesDays days, when every stored count is deleted." },
+        "rotatesDays": { "type": "integer", "minimum": 1, "description": "How many days one salt lives. The page prints this number next to the button." } } }
   }
 }

@@ -363,6 +363,7 @@ func TestNoOutboundWhileServing(t *testing.T) {
 		_, body := get(t, c, e.url+"/api/readout", map[string]string{"Referer": "https://example.org/"})
 		validate(t, body)
 		get(t, c, e.url+"/", nil)
+		get(t, c, e.url+"/api/trace", nil)
 	}
 	if n := calls.Load(); n != 0 {
 		t.Fatalf("%d outbound calls while serving", n)

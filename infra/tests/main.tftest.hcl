@@ -224,6 +224,8 @@ run "startup_script" {
   }
 
   # The edge is given the names edge/server/config.go reads, and no others.
+  # The mock gives both addresses the same value: this checks the wiring, and
+  # that the name servers are the ones the nameserver_records output names.
   assert {
     condition = split("\n", regex("(?s)cat > /etc/miiror/edge\\.env <<'MIIROR_EOF'\n(.*?)\nMIIROR_EOF\n", google_compute_instance.edge.metadata["startup-script"])[0]) == tolist([
       "LISTEN_ADDR=:443",
@@ -236,8 +238,37 @@ run "startup_script" {
       "ACME_CACHE_DIR=/var/lib/miiror/acme",
       "GEO_DIR=/opt/miiror/datasets/geo",
       "REVERSE_DNS=on",
+      "COUNTS_FILE=/var/lib/miiror/counts.json",
+      "RARITY_SALT_DAYS=30",
+      "DNS_ADDR=:53",
+      "DNS_ZONE=miiror.example",
+      "DNS_NS=ns1.miiror.example,ns2.miiror.example",
+      "DNS_A=203.0.113.10",
+      "DNS_AAAA=203.0.113.10",
+      "ASN_FILE=/opt/miiror/datasets/ip2asn-combined.tsv.gz",
     ])
     error_message = "edge.env must hold exactly the variables the edge reads, with the paths and ports the unit allows."
+  }
+
+  # The stats token is made on the VM and handed to the edge in its own file.
+  # It must never be a value in the script, which anyone who can read the
+  # instance metadata can read.
+  assert {
+    condition = alltrue([
+      for line in [
+        "EnvironmentFile=/etc/miiror/edge.env",
+        "EnvironmentFile=/etc/miiror/stats.env",
+        "if [[ ! -s /etc/miiror/stats.env ]]; then",
+        "chown root:miiror /etc/miiror/stats.env",
+        "chmod 0640 /etc/miiror/stats.env",
+      ] : strcontains(google_compute_instance.edge.metadata["startup-script"], "\n${line}\n")
+    ])
+    error_message = "The startup script must make /etc/miiror/stats.env once, readable by root and miiror only, and the unit must load it."
+  }
+
+  assert {
+    condition     = length(regexall("STATS_TOKEN=[^%]", google_compute_instance.edge.metadata["startup-script"])) == 0
+    error_message = "The startup script must not carry a STATS_TOKEN value: the token is made on the VM."
   }
 
   # ACME is the only source of certificates on the VM.
