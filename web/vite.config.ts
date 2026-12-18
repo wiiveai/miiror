@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { fixtureTrackers } from './scripts/fixture-trackers.ts';
+import { fixtureLive } from './fixtures/live.ts';
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
@@ -41,7 +42,7 @@ function fontsWhenPresent(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [fixtureReadout(), fixtureTrackers(), fontsWhenPresent()],
+  plugins: [fixtureReadout(), fixtureLive(), fixtureTrackers(), fontsWhenPresent()],
   build: { target: 'es2022' },
   test: { include: ['tests/**/*.test.ts'], environment: 'node' },
 });

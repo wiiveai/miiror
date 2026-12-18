@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "ms": 412.6,
+  "route": {
+    "reached": true,
+    "hops": [
+      { "n": 1, "addrMasked": "192.0.2.▒▒▒", "owner": "Example Net", "city": "Dallas", "rttMs": 0.4 },
+      { "n": 2, "addrMasked": "198.51.100.▒▒▒", "owner": "Example Backbone", "rttMs": 1.8 },
+      { "n": 4, "addrMasked": "2001:db8:aa:▒:▒:▒:▒:▒", "rttMs": 3.2 },
+      { "n": 6, "rttMs": 4, "you": true }
+    ]
+  }
+}

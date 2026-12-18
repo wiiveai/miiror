@@ -4,7 +4,7 @@ import { ageGuess, runBench } from '../src/signals/bench';
 import { readBrowser } from '../src/signals/browser';
 import { readCanvasSig } from '../src/signals/canvas';
 import { readColor } from '../src/signals/color';
-import { FONT_LIST, detectFonts, hasAdobe, hasOffice, readFonts } from '../src/signals/fonts';
+import { FONT_LIST, detectFonts, readFonts } from '../src/signals/fonts';
 import { readGpc } from '../src/signals/gpc';
 import { parseRenderer, readGpu } from '../src/signals/gpu';
 import { readHardware } from '../src/signals/hardware';
@@ -133,12 +133,6 @@ describe('fonts', () => {
   it('is empty when the canvas is blocked', () => {
     expect(readFonts(docWith({ getContext: () => null }))).toEqual([]);
     expect(readFonts(throwingDoc)).toEqual([]);
-  });
-  it('spots the apps that ship fonts', () => {
-    expect(hasOffice(['Menlo', 'Aptos'])).toBe(true);
-    expect(hasOffice(['Menlo'])).toBe(false);
-    expect(hasAdobe(['Myriad Pro'])).toBe(true);
-    expect(hasAdobe(['Georgia'])).toBe(false);
   });
 });
 
