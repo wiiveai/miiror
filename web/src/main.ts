@@ -2,6 +2,7 @@ import './styles/fonts.css';
 import './styles/main.css';
 import { $, $$ } from './dom';
 import { createParticles } from './particles';
+import { finishFingerprint } from './fingerprint';
 import { fetchReadout } from './readout/fetch';
 import { createRecorder } from './replay/recorder';
 import type { Ctx, Section } from './sections/ctx';
@@ -43,6 +44,7 @@ particles.start();
 // One request, then everything else is read from the browser itself.
 const { readout, at: readoutAt } = await fetchReadout();
 const signals = collectSignals();
+await finishFingerprint(signals, readout);
 particles.setSeed(signals.seed);
 
 const ctx: Ctx = { signals, readout, readoutAt, particles, hud, toast, recorder, secs, dwell };

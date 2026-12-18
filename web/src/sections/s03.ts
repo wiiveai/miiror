@@ -1,31 +1,16 @@
-import { $, el, esc } from '../dom';
+import { $, el } from '../dom';
+import { fingerprint, onFingerprintChange, type Fingerprint } from '../fingerprint';
+import { reveals, type Say } from '../fingerprint/reveals';
 import { readBattery, type Battery } from '../signals/battery';
-import { hasAdobe, hasOffice } from '../signals/fonts';
-import { baseLanguages } from '../signals/languages';
-import { employer, type Ctx, type Section } from './ctx';
+import type { Ctx, Section } from './ctx';
 
-type Say = [key: string, quote: string, how: string, tag: string];
-
-/** Which signal each line counts as. Incognito isn't one, and the installed apps are read off the fonts. */
+/** Which signal each line counts as. The incognito fallback isn't one, and the installed apps are read off the fonts. */
 const counted = (says: Say[]): string[] =>
   says.map((s) => (s[0] === 'installed apps' ? 'fonts' : s[0])).filter((k) => k !== 'incognito');
 
-/** 03 Reveals: what the signals add up to, one line each. `quote` and `how` are HTML, so every value in them is escaped. */
-export function buildSays({ signals: S, readout }: Pick<Ctx, 'signals' | 'readout'>): Say[] {
-  const apps = [hasOffice(S.fonts) && 'Office', hasAdobe(S.fonts) && 'Adobe apps'].filter(Boolean);
-  const org = employer(readout), dns = readout?.dns?.provider, langs = baseLanguages(S.langs);
-  return ([
-    org && ['network owner', `You're on ${esc(org)}'s network.`, 'We look up who owns your network address. It only shows when the owner is a company or a university.', 'NO PROMPT'],
-    dns && ['DNS provider', `${esc(dns)} sees every site you visit.`, 'Your DNS provider. We hand your browser a one-time address and watch which resolver comes asking for it.', 'NO PROMPT'],
-    ['incognito', "Incognito wouldn't have hidden any of this.", 'Private windows clear cookies when you close them. Almost everything on this page comes from somewhere else.', 'NO PROMPT'],
-    apps.length && ['installed apps', `You have ${apps.join(' and ')} installed.`, `Those apps bring their own fonts. We measured how wide a line of text renders, and ${S.fonts.length} fonts answered.`, 'NO PROMPT'],
-    S.battery && ['battery', `Battery ${Math.round(S.battery.level * 100)}%. ${S.battery.charging ? 'Charging.' : 'On battery.'}`, 'Chrome hands this to any page that asks.', 'CHROME ONLY'],
-    S.gpu && ['graphics chip', `Your graphics chip is ${esc(S.gpu)}.`, 'The 3D engine in your browser names its hardware out loud.', 'NO PROMPT'],
-    ['speed test', `This ${S.touch ? 'device' : 'laptop'} is about ${S.age} year${S.age > 1 ? 's' : ''} old.`, `We ran a ${Math.round(S.benchMs)} ms speed test on your processor while you read the headline.`, 'A GUESS'],
-    langs.length && ['languages', `You read ${esc(langs.join(', then '))}.`, 'Your browser sends its language list with every request, in order.', 'NO PROMPT'],
-    ['screen', `Your screen is ${esc(S.screen)}.`, 'Screen size, pixel density and colour range narrow down the exact model.', 'NO PROMPT'],
-    S.gpc !== undefined && ['privacy control', S.gpc ? 'You asked not to be sold. Most sites ignore it.' : "You haven't told sites to stop selling your data.", 'Global Privacy Control is a browser setting. Yours is ' + (S.gpc ? 'on.' : 'off.'), 'NO PROMPT'],
-  ] as (Say | false | 0 | '' | null | undefined)[]).filter((s): s is Say => !!s).slice(0, 6);
+/** 03 Reveals: what the signals add up to, one line each. The rules are in fingerprint/reveals.ts. */
+export function buildSays({ signals, readout }: Pick<Ctx, 'signals' | 'readout'>, fp: Fingerprint = fingerprint()): Say[] {
+  return reveals(signals, readout, fp);
 }
 
 export function s03(ctx: Ctx): Section {
@@ -40,5 +25,6 @@ export function s03(ctx: Ctx): Section {
   };
   render();
   readBattery(navigator as { getBattery?: () => Promise<Battery> }).then((b) => { if (b) { ctx.signals.battery = b; render(); } });
+  onFingerprintChange(render);
   return { enter() { entered = true; ctx.hud.read(...counted(says)); } };
 }
