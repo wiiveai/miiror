@@ -23,7 +23,7 @@ export interface Still {
   paint(pos: Float32Array, seeds: Float32Array, n: number, view: StillView, mix: number): void;
 }
 
-const MAX_POINTS = 7000, HUES = 24;
+const MAX_POINTS = 7000, HUES = 24, STRIDE = 7919;
 const DARK = Array.from({ length: HUES }, (_, i) => `hsl(${i * 360 / HUES} 90% 82%)`);
 const LIGHT = Array.from({ length: HUES }, (_, i) => `hsl(${i * 360 / HUES} 35% 14%)`);
 
@@ -64,7 +64,8 @@ export function createStill(gl: HTMLCanvasElement): Still {
       c.globalCompositeOperation = v.light ? 'source-over' : 'lighter';
       const step = Math.max(1, Math.ceil(n / MAX_POINTS)), colours = v.light ? LIGHT : DARK;
       const base = v.alpha * (v.light ? (v.formed ? 1.5 : .5) : 1) * (held ? mix : 1), r2 = v.ring ? v.ring.r * v.ring.r : 0;
-      for (let i = 0; i < n; i += step) {
+      // A prime stride picks an even sample of the pool. A plain every-nth pick lines up with how the shapes are generated.
+      for (let k = 0, i = 0; k < n; k += step, i = (i + STRIDE) % n) {
         const x = pos[2 * i], y = pos[2 * i + 1], seed = seeds[i];
         if (x < -4 || y < -4 || x > v.w + 4 || y > v.h + 4) continue;
         let k = 1;

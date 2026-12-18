@@ -8,9 +8,9 @@ export default defineConfig({
   reporter: 'list',
   projects: [
     // The dev server, with the fixture readout.
-    { name: 'dev', testIgnore: /e2e\/dist\//, use: { baseURL: `http://localhost:${PORT}` } },
+    { name: 'dev', testIgnore: /e2e\/built\//, use: { baseURL: `http://localhost:${PORT}` } },
     // The built page from web/dist, served with the edge's own response headers.
-    { name: 'dist', testMatch: /e2e\/dist\//, use: { baseURL: `http://localhost:${DIST_PORT}` } },
+    { name: 'dist', testMatch: /e2e\/built\//, use: { baseURL: `http://localhost:${DIST_PORT}` } },
   ],
   webServer: [
     {

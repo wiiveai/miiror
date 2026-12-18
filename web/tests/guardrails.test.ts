@@ -5,7 +5,7 @@ import { cardStats, drawCard, type Stat } from '../src/share/card';
 import { CARD_LABELS, safeStats } from '../src/share/guard';
 
 // WII-6824: guardrails 1, 3, 4, 7 and 8, checked on the source. Each test here fails when its guardrail is broken.
-// tests/hosts.test.ts owns the list of who may call fetch. e2e/dist/guardrails.spec.ts watches a real visit.
+// tests/hosts.test.ts owns the list of who may call fetch. e2e/built/guardrails.spec.ts watches a real visit.
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? walk(`${dir}/${d.name}`) : [`${dir}/${d.name}`]));
