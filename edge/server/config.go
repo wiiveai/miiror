@@ -33,6 +33,10 @@ type Config struct {
 	KeyFile  string // TLS_KEY_FILE
 }
 
+// maxLogTTLHours is a year. Far past it the TTL overflows a time.Duration
+// and the log would be pruned on a different schedule than the readout says.
+const maxLogTTLHours = 8760
+
 func env(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
@@ -61,6 +65,9 @@ func FromEnv() (Config, error) {
 	ttl, err := strconv.Atoi(env("LOG_TTL_HOURS", "24"))
 	if err != nil || ttl < 1 {
 		return c, fmt.Errorf("LOG_TTL_HOURS must be a whole number of hours, 1 or more")
+	}
+	if ttl > maxLogTTLHours {
+		return c, fmt.Errorf("LOG_TTL_HOURS must be %d or less", maxLogTTLHours)
 	}
 	c.LogTTLHours = ttl
 	if (c.CertFile == "") != (c.KeyFile == "") {

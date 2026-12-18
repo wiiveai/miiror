@@ -9,7 +9,10 @@ The Go service on the VM. It ends TLS itself, answers `GET /api/readout` and ser
 - Watches the first HTTP/2 frames of each connection and builds the fingerprint `SETTINGS|WINDOW_UPDATE|PRIORITY|pseudo-header order`, for example `1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p` for Chrome.
 - Returns one JSON document per visit that validates against `contract/readout.schema.json`. Today it fills `ip`, `tls`, `h2`, `headers`, `logTtlHours` and `ms`. A field it can't fill is left out.
 - Serves `web/dist`. Files with a content hash in their name under `/assets/` are cached for a year. Everything else is revalidated.
-- Writes one log line per connection to one file: time, address, JA4, HTTP/2 fingerprint. A timer deletes lines before they reach `LOG_TTL_HOURS`.
+- Writes one log line per connection to one file: time, address, JA4, HTTP/2 fingerprint. A timer deletes lines before they reach `LOG_TTL_HOURS`. The file stops taking lines at 64 MiB until a prune makes room, and if a prune fails the file is emptied.
+- Sends `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and a `Content-Security-Policy` on every response. The policy is `default-src 'self'` plus `data:` and `blob:` images and inline style attributes, which is what `web` uses. It names no other host.
+- Takes the visitor's address from the TCP connection only. `X-Forwarded-For` and headers like it are never read.
+- Drops a client that stalls: 10 seconds to finish the TLS handshake and the request headers, 30 seconds for a request, 60 for a response, 2 minutes idle.
 - Makes no outbound request while serving a visit. The only calls out are to the ACME server, from a background task that loads certificates before visitors can use them.
 
 ## Layout
@@ -34,7 +37,7 @@ CGO_ENABLED=0 go build -trimpath -o edge .   # one static Linux binary
 
 ## Configuration
 
-All from the environment.
+All from the environment. These are the exact names the binary reads. It reads no `MIIROR_*` name, so the systemd unit's environment file has to use these.
 
 | Variable | Default | What |
 |---|---|---|
@@ -42,7 +45,7 @@ All from the environment.
 | `REDIRECT_ADDR` | `:80` | plain HTTP listener: ACME http-01 and the redirect |
 | `STATIC_DIR` | `web/dist` | the built client |
 | `LOG_FILE` | `/var/log/miiror/requests.log` | the one request log |
-| `LOG_TTL_HOURS` | `24` | lines are deleted before they are this old. The readout returns it as `logTtlHours` |
+| `LOG_TTL_HOURS` | `24` | 1 to 8760. Lines are deleted before they are this old. The readout returns it as `logTtlHours` |
 | `ACME_HOSTS` | `miiror.com` | comma-separated names to get certificates for |
 | `ACME_DIRECTORY_URL` | Let's Encrypt production | set to `https://acme-staging-v02.api.letsencrypt.org/directory` for staging |
 | `ACME_CACHE_DIR` | `/var/lib/miiror/acme` | where certificates and the account key are kept |

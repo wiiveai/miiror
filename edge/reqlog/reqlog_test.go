@@ -111,3 +111,73 @@ func TestLineHoldsAddressAndHandshakeOnly(t *testing.T) {
 		t.Fatalf("got  %swant %s", got, want)
 	}
 }
+
+// The file stops growing at its cap, and takes lines again once a prune
+// has made room.
+func TestSizeCap(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "requests.log")
+	l, err := Open(path, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	now := time.Unix(1700000000, 0)
+	l.Now = func() time.Time { return now }
+	l.max = 1000
+	var full bool
+	for i := 0; i < 100; i++ {
+		if err := l.Write("203.0.113.7", "ja4", "h2"); err == ErrFull {
+			full = true
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !full {
+		t.Fatal("no write was refused")
+	}
+	if n := len(read(t, path)); n == 0 || n > 1000 {
+		t.Fatalf("file is %d bytes, cap is 1000", n)
+	}
+	now = now.Add(2 * time.Hour)
+	if err := l.Prune(0); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Write("203.0.113.9", "ja4", ""); err != nil {
+		t.Fatalf("write after prune made room: %v", err)
+	}
+	if got := read(t, path); !strings.Contains(got, "203.0.113.9") || strings.Contains(got, "203.0.113.7") {
+		t.Fatalf("after prune:\n%s", got)
+	}
+}
+
+// If the file can't be rewritten, expired lines still must not stay: the
+// log is emptied.
+func TestFailedPruneEmptiesTheLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "requests.log")
+	l, err := Open(path, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	now := time.Unix(1700000000, 0)
+	l.Now = func() time.Time { return now }
+	l.Write("203.0.113.7", "old", "")
+	now = now.Add(2 * time.Hour)
+	// A directory where the temporary file goes makes the rewrite fail.
+	if err := os.Mkdir(path+".tmp", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Prune(0); err == nil {
+		t.Fatal("prune reported success without rewriting")
+	}
+	if got := read(t, path); got != "" {
+		t.Fatalf("expired line survived a failed prune:\n%s", got)
+	}
+	os.Remove(path + ".tmp")
+	if err := l.Write("203.0.113.9", "new", ""); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(read(t, path), "203.0.113.9") {
+		t.Fatal("log takes no writes after a failed prune")
+	}
+}

@@ -158,3 +158,76 @@ func FuzzParser(f *testing.F) {
 		p.Fingerprint()
 	})
 }
+
+// A client that sends frames forever and never a request must not make the
+// parser hold more and more: it gives up, with no fingerprint.
+func TestPriorityFloodEndsParsing(t *testing.T) {
+	c := newClient()
+	c.fr.WriteSettings(http2.Setting{ID: http2.SettingEnablePush, Val: 0})
+	var p Parser
+	p.Write(c.buf.Bytes())
+	c.buf.Reset()
+	for i := 0; i < 100000 && !p.Done(); i++ {
+		c.fr.WritePriority(uint32(2*i+1), http2.PriorityParam{Weight: 1})
+		p.Write(c.buf.Bytes())
+		c.buf.Reset()
+	}
+	if !p.Done() {
+		t.Fatal("parser still collecting after 100000 PRIORITY frames")
+	}
+	if len(p.priorities) > maxPriorities {
+		t.Fatalf("kept %d priorities", len(p.priorities))
+	}
+	if fp, ok := p.Fingerprint(); ok {
+		t.Fatalf("fingerprint for a flood: %d bytes", len(fp))
+	}
+}
+
+func TestFrameFloodEndsParsing(t *testing.T) {
+	c := newClient()
+	c.fr.WriteSettings()
+	var p Parser
+	p.Write(c.buf.Bytes())
+	c.buf.Reset()
+	c.fr.WritePing(false, [8]byte{})
+	ping := c.buf.Bytes()
+	for i := 0; i < maxSeen/len(ping)+2; i++ {
+		p.Write(ping)
+	}
+	if !p.Done() {
+		t.Fatal("parser still reading after its byte budget")
+	}
+	if _, ok := p.Fingerprint(); ok {
+		t.Fatal("fingerprint without a request")
+	}
+}
+
+// Oversized lists give no fingerprint instead of a huge one: the value goes
+// into the log line and the readout.
+func TestOversizedListsGiveNoFingerprint(t *testing.T) {
+	many := make([]http2.Setting, maxSettings+1)
+	for i := range many {
+		many[i] = http2.Setting{ID: http2.SettingID(100 + i), Val: 1}
+	}
+	c := newClient()
+	c.fr.WriteSettings(many...)
+	c.fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: block(":method", ":path"), EndHeaders: true})
+	var p Parser
+	p.Write(c.buf.Bytes())
+	if fp, ok := p.Fingerprint(); ok {
+		t.Fatalf("fingerprint with %d settings: %s", len(many), fp)
+	}
+
+	names := make([]string, 5000)
+	for i := range names {
+		names[i] = ":method"
+	}
+	c = newClient()
+	c.fr.WriteSettings(http2.Setting{ID: http2.SettingEnablePush, Val: 0})
+	c.fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: block(names...), EndHeaders: true})
+	p = Parser{}
+	p.Write(c.buf.Bytes())
+	if fp, ok := p.Fingerprint(); ok || len(p.pseudo) > maxPseudo+1 {
+		t.Fatalf("fingerprint with 5000 pseudo-headers: %d bytes, kept %d", len(fp), len(p.pseudo))
+	}
+}

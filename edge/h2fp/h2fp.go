@@ -41,11 +41,21 @@ const (
 	// maxPending bounds what a client can make the parser hold. A frame or
 	// header block bigger than this ends parsing without a fingerprint.
 	maxPending = 1 << 18
+	// maxSeen bounds how many bytes the parser looks at in all. A client
+	// that never sends a request, only frame after frame, gets no
+	// fingerprint and costs nothing more.
+	maxSeen = 1 << 18
+	// No browser comes near these. They keep the fingerprint, and so the
+	// log line and the readout, a few hundred bytes at most.
+	maxSettings   = 32
+	maxPriorities = 32
+	maxPseudo     = 8
 )
 
 // Parser consumes the client's side of an HTTP/2 connection. It is not safe
 // for concurrent use.
 type Parser struct {
+	seen       int
 	pending    []byte
 	prefaced   bool
 	done       bool
@@ -83,6 +93,10 @@ func (p *Parser) Fingerprint() (fp string, ok bool) {
 // that don't parse just end the fingerprint.
 func (p *Parser) Write(b []byte) (int, error) {
 	if p.done {
+		return len(b), nil
+	}
+	if p.seen += len(b); p.seen > maxSeen {
+		p.finish(false)
 		return len(b), nil
 	}
 	p.pending = append(p.pending, b...)
@@ -151,6 +165,10 @@ func (p *Parser) frame(typ, flags byte, stream uint32, b []byte) {
 			return
 		}
 		p.gotSetting = true
+		if len(b)/6 > maxSettings {
+			p.finish(false)
+			return
+		}
 		for ; len(b) >= 6; b = b[6:] {
 			p.settings = append(p.settings, fmt.Sprintf("%d:%d",
 				binary.BigEndian.Uint16(b), binary.BigEndian.Uint32(b[2:])))
@@ -161,6 +179,10 @@ func (p *Parser) frame(typ, flags byte, stream uint32, b []byte) {
 		}
 	case framePriority:
 		if len(b) == 5 {
+			if len(p.priorities) == maxPriorities {
+				p.finish(false)
+				return
+			}
 			dep := binary.BigEndian.Uint32(b)
 			p.priorities = append(p.priorities, fmt.Sprintf("%d:%d:%d:%d",
 				stream, dep>>31, dep&0x7fffffff, int(b[4])+1))
@@ -191,7 +213,7 @@ func (p *Parser) frame(typ, flags byte, stream uint32, b []byte) {
 
 func (p *Parser) headers() {
 	dec := hpack.NewDecoder(4096, func(f hpack.HeaderField) {
-		if len(f.Name) > 1 && f.Name[0] == ':' {
+		if len(f.Name) > 1 && f.Name[0] == ':' && len(p.pseudo) <= maxPseudo {
 			p.pseudo = append(p.pseudo, f.Name[1:2])
 		}
 	})
@@ -199,5 +221,5 @@ func (p *Parser) headers() {
 		p.finish(false)
 		return
 	}
-	p.finish(p.gotSetting && len(p.pseudo) > 0)
+	p.finish(p.gotSetting && len(p.pseudo) > 0 && len(p.pseudo) <= maxPseudo)
 }

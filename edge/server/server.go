@@ -18,6 +18,16 @@ import (
 	"github.com/wiiveai/miiror/edge/reqlog"
 )
 
+// csp is the policy for every response. The client is one script, one
+// stylesheet and the fonts, all from this origin, and it calls nothing but
+// /api/readout. On top of 'self' it needs: data: images (the noise texture
+// is an inline SVG in the stylesheet, the favicon is a data: URL), blob:
+// images (the share card leaves the canvas through toBlob) and style
+// attributes in the markup. WebGL needs no directive. No other host is
+// named, so the browser refuses a request to one even if the code tried.
+const csp = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; " +
+	"object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
 // Handler routes /api/readout and the static client, and writes one log
 // line for each connection.
 func Handler(c Config, lg *reqlog.Log) http.Handler {
@@ -37,6 +47,7 @@ func Handler(c Config, lg *reqlog.Log) http.Handler {
 		h.Set("Strict-Transport-Security", "max-age=63072000")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy", csp)
 		mux.ServeHTTP(w, r)
 	})
 }
@@ -52,9 +63,13 @@ func HTTPS(h http.Handler) *http.Server {
 		Handler:           h,
 		Protocols:         p,
 		ConnContext:       peek.ConnContext,
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       2 * time.Minute,
-		MaxHeaderBytes:    64 << 10,
+		ReadHeaderTimeout: firstBytesTimeout,
+		// No handler reads a body and the largest response is a font file,
+		// so these only ever cut off a client that stalls on purpose.
+		ReadTimeout:    30 * time.Second,
+		WriteTimeout:   60 * time.Second,
+		IdleTimeout:    2 * time.Minute,
+		MaxHeaderBytes: 64 << 10,
 		// net/http logs client addresses with connection errors. The edge
 		// keeps addresses in the request log only.
 		ErrorLog: log.New(io.Discard, "", 0),
@@ -88,9 +103,13 @@ func Redirect(hosts []string, wrap func(http.Handler) http.Handler) *http.Server
 	}
 }
 
+// firstBytesTimeout is how long a client has to finish the TLS handshake
+// and send its first bytes, and then to finish its request headers.
+var firstBytesTimeout = 10 * time.Second
+
 // Listen wraps a TCP listener so its connections end TLS here.
 func Listen(ln net.Listener, cfg *tls.Config) net.Listener {
-	return &peek.Listener{Listener: ln, Config: cfg}
+	return &peek.Listener{Listener: ln, Config: cfg, FirstBytes: firstBytesTimeout}
 }
 
 // Run serves until ctx ends.

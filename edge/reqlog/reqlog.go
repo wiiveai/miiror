@@ -5,9 +5,10 @@ package reqlog
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -29,13 +30,15 @@ type Log struct {
 	path string
 	f    *os.File
 	ttl  time.Duration
+	size int64 // bytes in the file
+	max  int64
 	// Now is the clock. Tests replace it.
 	Now func() time.Time
 }
 
 // Open opens or creates the log file and drops lines already past the TTL.
 func Open(path string, ttl time.Duration) (*Log, error) {
-	l := &Log{path: path, ttl: ttl, Now: time.Now}
+	l := &Log{path: path, ttl: ttl, max: MaxBytes, Now: time.Now}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
@@ -45,6 +48,11 @@ func Open(path string, ttl time.Duration) (*Log, error) {
 	return l, nil
 }
 
+// MaxBytes is the most the log file may hold. Anyone can open connections,
+// so without a cap a flood inside one TTL fills the disk. At the cap new
+// lines are dropped until a prune makes room.
+const MaxBytes = 64 << 20
+
 // Write appends one line.
 func (l *Log) Write(addr, ja4, h2 string) error {
 	b, err := json.Marshal(Line{T: l.Now().Unix(), Addr: addr, JA4: ja4, H2: h2})
@@ -53,49 +61,95 @@ func (l *Log) Write(addr, ja4, h2 string) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	_, err = l.f.Write(append(b, '\n'))
+	if l.f == nil {
+		return os.ErrClosed
+	}
+	if l.size+int64(len(b))+1 > l.max {
+		return ErrFull
+	}
+	n, err := l.f.Write(append(b, '\n'))
+	l.size += int64(n)
 	return err
 }
 
+// ErrFull means the log is at its size cap and the line was not written.
+var ErrFull = errors.New("reqlog: log is full")
+
 // Prune rewrites the file without the lines older than the TTL less early.
-// A line that can't be read as a Line is dropped too.
+// A line that can't be read as a Line is dropped too. If the rewrite fails
+// the file is emptied instead: losing young lines is better than keeping
+// old ones past the TTL.
 func (l *Log) Prune(early time.Duration) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	cutoff := l.Now().Add(-l.ttl + early).Unix()
+	err := l.prune(l.Now().Add(-l.ttl + early).Unix())
+	if err != nil {
+		if terr := os.Truncate(l.path, 0); terr == nil || os.IsNotExist(terr) {
+			l.size = 0
+		}
+		os.Remove(l.path + ".tmp")
+	}
+	if l.f == nil {
+		f, oerr := os.OpenFile(l.path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o600)
+		if oerr != nil {
+			return errors.Join(err, oerr)
+		}
+		l.f = f
+	}
+	return err
+}
 
-	old, err := os.ReadFile(l.path)
+// prune streams the file through a filter, so memory stays flat however
+// big the file is.
+func (l *Log) prune(cutoff int64) error {
+	var oldSize, kept int64
+	tmp := l.path + ".tmp"
+	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	w := bufio.NewWriter(out)
+	in, err := os.Open(l.path)
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	var keep bytes.Buffer
-	sc := bufio.NewScanner(bytes.NewReader(old))
-	sc.Buffer(make([]byte, 0, 4096), 1<<20)
-	for sc.Scan() {
-		var line Line
-		if json.Unmarshal(sc.Bytes(), &line) == nil && line.T > cutoff {
-			keep.Write(sc.Bytes())
-			keep.WriteByte('\n')
+	if err == nil {
+		defer in.Close()
+		if st, err := in.Stat(); err == nil {
+			oldSize = st.Size()
 		}
+		sc := bufio.NewScanner(in)
+		sc.Buffer(make([]byte, 0, 4096), 1<<16)
+		for sc.Scan() {
+			var line Line
+			if json.Unmarshal(sc.Bytes(), &line) == nil && line.T > cutoff {
+				w.Write(sc.Bytes())
+				w.WriteByte('\n')
+				kept += int64(len(sc.Bytes())) + 1
+			}
+		}
+		// A scan error (a line too long to be one of ours) drops the
+		// rest of the file, which errs on the side of deleting.
 	}
-	if l.f != nil && keep.Len() == len(old) {
+	if l.f != nil && kept == oldSize {
+		os.Remove(tmp)
 		return nil // nothing expired
 	}
-	tmp := l.path + ".tmp"
-	if err := os.WriteFile(tmp, keep.Bytes(), 0o600); err != nil {
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if err := out.Close(); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, l.path); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(l.path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o600)
-	if err != nil {
-		return err
-	}
 	if l.f != nil {
 		l.f.Close()
+		l.f = nil
 	}
-	l.f = f
+	l.size = kept
 	return nil
 }
 
@@ -109,7 +163,10 @@ func (l *Log) Run(ctx context.Context, every time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			l.Prune(min(every, l.ttl))
+			if err := l.Prune(min(every, l.ttl)); err != nil {
+				// The error names the log file, never a line in it.
+				log.Printf("request log prune failed, log emptied: %v", err)
+			}
 		}
 	}
 }
@@ -118,5 +175,10 @@ func (l *Log) Run(ctx context.Context, every time.Duration) {
 func (l *Log) Close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.f.Close()
+	if l.f == nil {
+		return nil
+	}
+	err := l.f.Close()
+	l.f = nil
+	return err
 }

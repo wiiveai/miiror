@@ -12,7 +12,16 @@ import (
 
 // hashed matches the files Vite names after their content, such as
 // /assets/index-BfXk3a9d.js. Their bytes never change under that name.
-var hashed = regexp.MustCompile(`^/assets/.+[-.][A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$`)
+// Vite's hash is 8 base64url characters after the last "-". A plain word in
+// that place (/assets/particle-renderer.js) is not a hash, so the hash must
+// also hold a digit, a capital, "_" or "-". The rare all-lowercase hash is
+// revalidated instead, which costs a request and breaks nothing.
+var hashedName = regexp.MustCompile(`^/assets/(?:[^/]+/)*[^/]+-([A-Za-z0-9_-]{8})\.[A-Za-z0-9]+$`)
+
+func hashed(p string) bool {
+	m := hashedName.FindStringSubmatch(p)
+	return m != nil && strings.ContainsAny(m[1], "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_-")
+}
 
 const (
 	cacheForever = "public, max-age=31536000, immutable"
@@ -49,7 +58,7 @@ func static(dir string) http.Handler {
 			return
 		}
 		defer f.Close()
-		if hashed.MatchString(p) {
+		if hashed(p) {
 			w.Header().Set("Cache-Control", cacheForever)
 		} else {
 			w.Header().Set("Cache-Control", cacheCheck)
