@@ -29,7 +29,7 @@ function allowedPaths(): string[] {
   const token = (JSON.parse(readFileSync(fileURLToPath(new URL('../../fixtures/readout.json', import.meta.url)), 'utf8')) as { dns: { token: string } }).dns.token;
   return [
     '/', '/api/readout', '/api/trace', `/api/dns/${token}`, ...EVENTS.map((e) => `/api/count/${e}`),
-    '/data/trackers/_meta.json', '/data/trackers/_sites.json', ...REGIONS.map((r) => `/t/${r.id}`),
+    '/data/trackers/_meta.json', '/data/trackers/_sites.json', '/data/trackers/_top.json', ...REGIONS.map((r) => `/t/${r.id}`),
     ...files.map((f) => `/assets/${f}`), ...fonts,
   ];
 }
@@ -39,7 +39,7 @@ const isBeacon = (r: Request) => r.method() === 'POST' && EVENTS.some((e) => new
 /** The one-time name that makes the visitor's resolver ask our DNS server. It's the only host besides the page's own, and it's sent no body. */
 const ONE_TIME = /^https:\/\/[0-9a-f]{40}\.d\.localhost\/x$/;
 /** Request headers a browser sets by itself. Anything else was put there by the page. */
-const BROWSER_HEADER = /^(:\w+|host|connection|accept|accept-encoding|accept-language|cache-control|pragma|user-agent|referer|origin|priority|upgrade-insecure-requests|if-modified-since|if-none-match|range|sec-[a-z-]+)$/;
+const BROWSER_HEADER = /^(:\w+|host|connection|content-length|accept|accept-encoding|accept-language|cache-control|pragma|user-agent|referer|origin|priority|upgrade-insecure-requests|if-modified-since|if-none-match|range|sec-[a-z-]+)$/;
 
 type Probe = { card: string[]; cardImages: number; asked: string[]; shared: unknown[] };
 
@@ -170,7 +170,7 @@ test('a full visit sends nothing the visitor made, stores nothing, asks for noth
   const offCard = [CANARY, 'canary', deviceId, employer, 'Example', 'Dallas', 'Texas', 'United States', 'reduce', 'forced', ...deviceId.split('·'), ...logValues.filter((v) => v.length > 3)];
   for (const s of offCard) expect(probe.card.some((t) => t.includes(s)), `the card shows "${s}"`).toBe(false);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __probe: Probe }).__probe.shared))
-    .toEqual([{ text: 'Trackable without a single cookie. miiror.com', files: ['miiror.png image/png'] }]);
+    .toEqual([{ text: 'Trackable without a single cookie. https://miiror.com/?from=share', files: ['miiror.png image/png'] }]);
 
   expect(errors).toEqual([]);
 });

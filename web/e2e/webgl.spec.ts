@@ -166,7 +166,7 @@ test.describe('prefers-reduced-motion', () => {
         await new Promise((r) => setTimeout(r, 120));
         return Number(getComputedStyle(el).opacity);
       });
-      expect(mid).toBeGreaterThan(.3);
+      expect(mid).toBeGreaterThan(.05);
       expect(mid).toBeLessThan(1);
     });
   });

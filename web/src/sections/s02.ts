@@ -75,7 +75,7 @@ export function s02({ signals: S, readout, hud, particles, recorder }: Ctx): Sec
   return {
     enter() {
       hud.read('clock against network');
-      if (radius != null) { best = radius; stepNet.classList.add('on'); narrow(1, `± ${km(radius)} km`); hud.read('network location'); }
+      if (radius != null) { best = radius; stepNet.classList.add('on'); if (!exact) narrow(1, `± ${km(radius)} km`); hud.read('network location'); }
       const network = geo?.lat != null && geo.lon != null && radius != null ? { lat: geo.lat, lon: geo.lon, km: radius } : null;
       void regionStep({ network, best: () => best, narrowTo: (r) => { best = r; if (!exact) narrow(2, `± ${km(r)} km`); }, hud });
       if (rtt == null || dist == null) return;
