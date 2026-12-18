@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { expect, test, type Request } from '@playwright/test';
 import { load, tour, watchErrors } from '../lib';
 
@@ -14,6 +16,19 @@ test.use({ viewport: { width: 1440, height: 900 }, contextOptions: { reducedMoti
 const CANARY = 'canary-7f3a typed by user-A';
 /** Every string the card may draw. Anything else on the card fails the run. */
 const CARD_TEXT = [/^miiror$/, /^Trackable$/, /^without a$/, /^single cookie\.$/, /^\d{1,5}$/, /^signals read about me$/, /^cookies used$/, /^\d{1,5} s$/, /^to find my street$/, /^See yours at miiror\.com$/];
+
+/**
+ * Every path the built page may ask for: itself, its one API call, the files the build wrote and the fonts its stylesheet names.
+ * The list is exact. A path is a place to carry data, so a new endpoint is added here by the PR that adds it.
+ */
+function allowedPaths(): string[] {
+  const assets = fileURLToPath(new URL('../../dist/assets', import.meta.url));
+  const files = readdirSync(assets);
+  const fonts = files.filter((f) => f.endsWith('.css')).flatMap((f) => [...readFileSync(`${assets}/${f}`, 'utf8').matchAll(/url\((\/fonts\/[\w.-]+)\)/g)].map((m) => m[1]));
+  return ['/', '/api/readout', ...files.map((f) => `/assets/${f}`), ...fonts];
+}
+/** Request headers a browser sets by itself. Anything else was put there by the page. */
+const BROWSER_HEADER = /^(:\w+|host|connection|accept|accept-encoding|accept-language|cache-control|pragma|user-agent|referer|origin|priority|upgrade-insecure-requests|if-modified-since|if-none-match|range|sec-[a-z-]+)$/;
 
 type Probe = { card: string[]; cardImages: number; asked: string[]; shared: unknown[] };
 
@@ -100,13 +115,17 @@ test('a full visit sends nothing the visitor made, stores nothing, asks for noth
   expect(made.filter(({ url }) => url.origin !== origin).map(({ url }) => url.href), 'requests to another host').toEqual([]);
   expect(made.filter(({ r }) => r.method() !== 'GET' || r.postData() != null).map(({ r }) => `${r.method()} ${r.url()}`), 'requests with a body').toEqual([]);
   expect(made.filter(({ url }) => url.search !== '' || url.username !== '').map(({ url }) => url.href), 'requests with a query').toEqual([]);
-  expect(made.filter(({ url }) => !/^\/(|api\/[a-z]+(\/[A-Za-z0-9_-]{1,64})?|assets\/[\w.-]+|fonts\/[\w.-]+)$/.test(url.pathname)).map(({ url }) => url.pathname), 'paths the page has no reason to ask for').toEqual([]);
+  const allowed = allowedPaths();
+  expect(allowed.length).toBeGreaterThan(4);
+  expect(made.filter(({ url }) => !allowed.includes(url.pathname) || url.hash !== '').map(({ url }) => url.pathname + url.hash), 'paths the page has no reason to ask for').toEqual([]);
+  expect(made.filter(({ url }) => url.pathname === '/api/readout')).toHaveLength(1);
   expect(sockets, 'web sockets').toEqual([]);
   const secrets = [CANARY, encodeURIComponent(CANARY), 'canary-7f3a', deviceId, encodeURIComponent(deviceId), deviceId.replaceAll('·', ''), employer, encodeURIComponent(employer), 'reduced-motion', 'forced-colors'];
   for (const { r, url } of made) {
     const sent = [url.href, decodeURIComponent(url.href), JSON.stringify(await r.allHeaders()), r.postData() ?? ''].join('\n');
     for (const s of secrets) expect(sent.includes(s), `${url.pathname} carries "${s}"`).toBe(false);
-    expect(Object.keys(await r.allHeaders()), `${url.pathname} sends a cookie`).not.toContain('cookie');
+    expect(Object.keys(await r.allHeaders()).filter((h) => !BROWSER_HEADER.test(h)), `${url.pathname} sends a header the page set`).toEqual([]);
+    if (url.pathname === '/api/readout') expect((await r.allHeaders()).accept).toBe('application/json');
   }
 
   // Guardrail 1: storage and the URL.
@@ -117,7 +136,7 @@ test('a full visit sends nothing the visitor made, stores nothing, asks for noth
   }))).toEqual({ local: 0, session: 0, cookie: '', name: '', idb: 0, caches: 0, workers: 0 });
   expect(await context.cookies()).toEqual([]);
   const here = new URL(page.url());
-  expect([here.pathname, here.search]).toEqual(['/', '']);
+  expect([here.pathname, here.search, here.hash]).toEqual(['/', '', '']);
   for (const s of secrets) expect(decodeURIComponent(here.href).includes(s), `the address bar carries "${s}"`).toBe(false);
   // Links out carry a fixed tag and nothing about the visitor.
   const links = await page.locator('a[href^="http"]').evaluateAll((as) => [...new Set(as.map((a) => (a as HTMLAnchorElement).href))].sort());
