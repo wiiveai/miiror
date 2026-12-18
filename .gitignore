@@ -8,5 +8,7 @@ dist/
 .env*
 .terraform/
 *.tfstate*
+/data/trackers/
+/.cache/
 /edge/edge
 *.pem

@@ -1,0 +1,71 @@
+name: infra
+
+on:
+  pull_request:
+    paths:
+      - infra/**
+      - .github/workflows/infra.yml
+  push:
+    branches: [main]
+    paths:
+      - infra/**
+      - .github/workflows/infra.yml
+
+permissions:
+  contents: read
+
+jobs:
+  tofu:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Fetched from OpenTofu's own release and checked against a pinned hash,
+      # so this job runs no third-party action.
+      - name: Install OpenTofu
+        env:
+          TOFU_VERSION: 1.10.6
+          TOFU_SHA256: 15b7bed76420b50da3e121769c43341df8cd57d751ca14e6dbe9c850124c6dac
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/tofu.zip" \
+            "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/tofu_${TOFU_VERSION}_linux_amd64.zip"
+          echo "${TOFU_SHA256}  $RUNNER_TEMP/tofu.zip" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/tofu"
+          unzip -q "$RUNNER_TEMP/tofu.zip" tofu -d "$RUNNER_TEMP/tofu"
+          echo "$RUNNER_TEMP/tofu" >> "$GITHUB_PATH"
+
+      - name: tofu fmt
+        run: tofu fmt -check -recursive -diff
+
+      # No backend and no credentials: this checks the code, it applies nothing.
+      - name: tofu init
+        run: tofu init -backend=false -input=false -lockfile=readonly
+
+      - name: tofu validate
+        run: tofu validate
+
+      - name: tofu test
+        run: tofu test
+
+      # No load balancer, no CDN, no IAM grant beyond the 7 listed in the
+      # script, no flow or firewall logs, no service account key.
+      - name: Static checks
+        run: bash tests/static_checks.sh
+
+      - name: Shell scripts
+        run: |
+          shellcheck files/*.sh tests/*.sh
+          bash -n files/miiror-deploy.sh
+          bash -n files/miiror-log-ttl.sh
+
+      # Both run against stubs in a temp folder: no network, no root, no GCP.
+      - name: miiror-deploy verifies, health-checks and rolls back
+        run: bash tests/deploy_test.sh
+
+      - name: miiror-log-ttl prunes the request log while the edge is down
+        run: bash tests/log_ttl_test.sh
