@@ -1,4 +1,3 @@
-import { COMPANIES } from '../data/companies';
 import { $$, reducedMotion } from '../dom';
 import { gauss, mulberry } from './rng';
 import { setupProgram, type Uniforms } from './shader';
@@ -15,6 +14,8 @@ export interface Particles {
   /** The map's ring radius (in stage units) and zoom. */
   setMap(ring: number, zoom: number): void;
   setPointer(x: number, y: number): void;
+  /** Where the section 05 streams end, in stage units. None, and the scene stays dust. */
+  setNodes(nodes: readonly { x: number; y: number }[]): void;
   /** Builds the two shapes that are drawn from the device seed. */
   setSeed(seed: number): void;
   puff(strength?: number): void;
@@ -43,12 +44,13 @@ export function createParticles(cv: HTMLCanvasElement, onRing: (diameterPx: numb
 
   const figure = genFigure(mulberry(77), N);
   const SH: Partial<Record<Mode, Float32Array>> = {
-    figure, diffuse: genDiffuse(mulberry(5), N, COMPANIES.length), held: genHeld(figure, mulberry(9), N),
+    figure, held: genHeld(figure, mulberry(9), N),
   };
 
   let mode: Mode = 'figure', reveal = 0, light = 0, wiped = false;
   let mx = -999, my = -999, yaw = 0, pitch = 0, zoom = 1, ringR = .85, ringT = .85, zoomT = 1;
   let stageEl: HTMLElement | null = null, alphaNow = .5;
+  let nodes: readonly { x: number; y: number }[] = [];
 
   let buf: WebGLBuffer | null = null, loc = {} as Uniforms;
   if (gl) ({ buf, loc } = setupProgram(gl, SEED, P));
@@ -69,7 +71,7 @@ export function createParticles(cv: HTMLCanvasElement, onRing: (diameterPx: numb
     const narrow = W < 900;
     yaw += (((mx < 0 ? W / 2 : mx) - cx) / W * 1.1 - yaw) * .05; pitch += (((my < 0 ? H / 2 : my) - cy) / H * .5 - pitch) * .05;
     const cyw = Math.cos(yaw), syw = Math.sin(yaw);
-    zoom += (zoomT - zoom) * .04; ringR += (ringT - ringR) * .05;
+    if (RM) { zoom = zoomT; ringR = ringT; } else { zoom += (zoomT - zoom) * .04; ringR += (ringT - ringR) * .05; }
     const fillN = has && sh ? Math.floor(N * m.fill * (mode === 'figure' ? reveal : 1)) : 0;
     const R2 = 120 * 120, kind = m.kind;
     for (let i = 0; i < N; i++) {
@@ -78,7 +80,7 @@ export function createParticles(cv: HTMLCanvasElement, onRing: (diameterPx: numb
         if (kind === 1) { const x = sh[q], y = sh[q + 1], z = sh[q + 2]; tx = cx + (x * cyw + z * syw) * unit; ty = cy - (y - z * pitch * .5) * unit; }
         else if (kind === 2) { tx = cx + sh[q] * unit * zoom; ty = cy - sh[q + 1] * unit * zoom; }
         else {
-          const nd = COMPANIES[sh[q]], ty_ = sh[q + 2];
+          const nd = nodes[sh[q]], ty_ = sh[q + 2];
           if (ty_ < .14) { tx = cx + OFF[j] * unit * .07; ty = cy + OFF[j + 1] * unit * .07; }
           else if (ty_ < .4) { tx = cx + (nd.x + OFF[j] * .05) * unit; ty = cy - (nd.y + OFF[j + 1] * .05) * unit; }
           else {
@@ -116,6 +118,7 @@ export function createParticles(cv: HTMLCanvasElement, onRing: (diameterPx: numb
     setReveal(v) { reveal = v; },
     setMap(ring, z) { ringT = ring; zoomT = z; },
     setPointer(x, y) { mx = x; my = y; },
+    setNodes(next) { nodes = next.slice(); if (nodes.length) SH.diffuse = genDiffuse(mulberry(5), N, nodes.length); else delete SH.diffuse; },
     setSeed(seed) { SH.print = genPrint(mulberry(seed), N, seed); SH.map = genMap(mulberry(seed ^ 99), N); },
     puff(s = 12) { if (RM) return; for (let i = 0; i < N * 2; i++) V[i] += (Math.random() - .5) * s; },
     wipe() { wiped = true; },

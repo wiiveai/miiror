@@ -1,0 +1,221 @@
+{
+ "site": "news.example",
+ "category": "News and Portals",
+ "companies": [
+  {
+   "id": "adco",
+   "company": "AdCo",
+   "share": 0.9,
+   "categories": [
+    "advertising",
+    "site_analytics"
+   ],
+   "collects": [
+    {
+     "signal": "cookie",
+     "share": 0.5
+    },
+    {
+     "signal": "page",
+     "share": 0.5
+    }
+   ],
+   "domains": [
+    "adco.example"
+   ],
+   "servers": [
+    {
+     "city": "Ashburn",
+     "region": "Virginia",
+     "country": "US",
+     "countryName": "United States"
+    }
+   ]
+  },
+  {
+   "id": "statco",
+   "company": "StatCo",
+   "share": 0.82,
+   "categories": [
+    "site_analytics"
+   ],
+   "collects": [
+    {
+     "signal": "id",
+     "share": 0.5
+    },
+    {
+     "signal": "page",
+     "share": 0.5
+    }
+   ],
+   "domains": [
+    "statco.example"
+   ],
+   "servers": [
+    {
+     "city": "Amsterdam",
+     "region": "North Holland",
+     "country": "NL",
+     "countryName": "Netherlands"
+    }
+   ]
+  },
+  {
+   "id": "socialco",
+   "company": "SocialCo",
+   "share": 0.7,
+   "categories": [
+    "social_media"
+   ],
+   "collects": [
+    {
+     "signal": "cookie",
+     "share": 0.5
+    }
+   ],
+   "domains": [
+    "socialco.example"
+   ],
+   "servers": [
+    {
+     "country": "SG",
+     "countryName": "Singapore"
+    }
+   ]
+  },
+  {
+   "id": "vidco",
+   "company": "VidCo",
+   "share": 0.61,
+   "categories": [
+    "audio_video_player"
+   ],
+   "collects": [
+    {
+     "signal": "page",
+     "share": 0.5
+    }
+   ],
+   "domains": [
+    "vidco.example"
+   ]
+  },
+  {
+   "id": "bidco",
+   "company": "BidCo",
+   "share": 0.55,
+   "categories": [
+    "advertising"
+   ],
+   "collects": [
+    {
+     "signal": "cookie",
+     "share": 0.5
+    },
+    {
+     "signal": "id",
+     "share": 0.5
+    },
+    {
+     "signal": "page",
+     "share": 0.5
+    }
+   ],
+   "domains": [
+    "bidco.example"
+   ],
+   "servers": [
+    {
+     "city": "Ashburn",
+     "region": "Virginia",
+     "country": "US",
+     "countryName": "United States"
+    }
+   ]
+  },
+  {
+   "id": "tagco",
+   "company": "TagCo",
+   "share": 0.4,
+   "categories": [
+    "advertising"
+   ],
+   "collects": [],
+   "domains": [
+    "tagco.example"
+   ]
+  },
+  {
+   "id": "chatco",
+   "company": "ChatCo",
+   "share": 0.33,
+   "categories": [
+    "customer_interaction"
+   ],
+   "collects": [
+    {
+     "signal": "cookie",
+     "share": 0.5
+    }
+   ],
+   "domains": [
+    "chatco.example"
+   ]
+  },
+  {
+   "id": "cdnco",
+   "company": "CdnCo",
+   "share": 0.3,
+   "categories": [
+    "cdn"
+   ],
+   "collects": [],
+   "domains": [
+    "cdnco.example"
+   ],
+   "servers": [
+    {
+     "city": "Amsterdam",
+     "region": "North Holland",
+     "country": "NL",
+     "countryName": "Netherlands"
+    }
+   ]
+  },
+  {
+   "id": "okco",
+   "company": "OkCo",
+   "share": 0.2,
+   "categories": [
+    "consent"
+   ],
+   "collects": [
+    {
+     "signal": "cookie",
+     "share": 0.5
+    }
+   ],
+   "domains": [
+    "okco.example"
+   ]
+  },
+  {
+   "id": "tinyco",
+   "company": "TinyCo",
+   "share": 0.004,
+   "categories": [
+    "advertising"
+   ],
+   "collects": [
+    {
+     "signal": "id",
+     "share": 0.5
+    }
+   ],
+   "domains": [
+    "tinyco.example"
+   ]
+  }
+ ]
+}

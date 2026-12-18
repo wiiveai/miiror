@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { REGIONS, timingUrl } from '../src/timing/regions';
 
 // The client talks to miiror.com and its own subdomains and to nobody else.
 // `pnpm build` runs this file first, so a foreign host fails the build.
@@ -38,15 +39,89 @@ describe('hosts', () => {
     expect(refs.filter((r) => !/^(\/(?!\/)|data:)/.test(r))).toEqual([]);
   });
 
-  it('makes its one request in one place, to a same-origin path', () => {
-    const callers = sources.filter(([, text]) => /\bfetch\s*\(/.test(text)).map(([file]) => file);
-    expect(callers).toEqual(['src/readout/fetch.ts']);
-    expect(sources.find(([file]) => file === 'src/readout/fetch.ts')?.[1]).toMatch(/fetch\('\/api\/readout'/);
+  // Every request the page makes, as written in the source: the first argument of each call.
+  const calls = (name: string) => sources.flatMap(([file, text]) =>
+    [...text.matchAll(new RegExp(`\\b${name}\\s*\\(([^,)]*)([,)])`, 'g'))].map((m) => `${file} ${m[1].trim()}${m[2] === ',' ? ' +' : ''}`)).sort();
+
+  it('fetches the readout, the trace, the DNS answer, the one-time name, the opt-in rarity count, the tracker snapshot and the empty timing requests, and nothing else', () => {
+    expect(calls('fetch')).toEqual([
+      'src/live/api.ts \'/api/trace\' +',
+      'src/live/api.ts `/api/dns/${token}` +',
+      'src/live/api.ts `https://${token}.d.${location.hostname}/x` +',
+      'src/rarity/count.ts \'/api/rarity\' +',
+      'src/readout/fetch.ts \'/api/readout\' +',
+      'src/timing/probe.ts url +',
+      'src/trackers/load.ts `/data/trackers/${name}` +',
+    ]);
+  });
+
+  it('puts only a 40 character hex token in a host name or a path', async () => {
+    const { askOneTimeName, fetchResolver, isToken } = await import('../src/live/api');
+    const real = globalThis.fetch, seen: string[] = [];
+    globalThis.fetch = ((url: string) => { seen.push(url); return Promise.reject(new Error('no network in this test')); }) as typeof fetch;
+    try {
+      for (const bad of ['', 'example.com/', '0123456789abcdef0123456789abcdef0123456', '0123456789ABCDEF0123456789abcdef01234567', '0123456789abcdef0123456789abcdef01234567.example.com', '../readout']) {
+        expect(isToken(bad), bad).toBe(false);
+        await askOneTimeName(bad);
+        expect(await fetchResolver(bad)).toBeNull();
+      }
+      expect(isToken(undefined)).toBe(false);
+      expect(seen).toEqual([]);
+    } finally { globalThis.fetch = real; }
+  });
+
+  it('sends beacons from one place, with a path from a fixed list and no body', () => {
+    // No second argument: the call closes right after the path.
+    expect(calls('sendBeacon')).toEqual(['src/live/api.ts `/api/count/${event}`']);
+    const api = sources.find(([file]) => file === 'src/live/api.ts')?.[1] ?? '';
+    expect(api).toMatch(/export type CountEvent = 'visit' \| 'shared' \| 'section07' \| 'share' \| 'wiive';/);
+    expect(api).toMatch(/export function count\(event: CountEvent\)/);
+    expect(sources.filter(([, text]) => /sendBeacon/.test(text)).map(([file]) => file)).toEqual(['src/live/api.ts']);
+  });
+
+  it('sends the rarity count only from a click on its button', () => {
+    const text = (file: string) => sources.find(([f]) => f === file)?.[1] ?? '';
+    // sendCount is named in the file that defines it and in the one that owns the button, and nowhere else.
+    expect(sources.filter(([, t]) => /\bsendCount\b/.test(t)).map(([f]) => f).sort()).toEqual(['src/rarity/count.ts', 'src/rarity/optin.ts']);
+    // In optin.ts the only call is `send(`, and it sits inside the click listener.
+    const optin = text('src/rarity/optin.ts');
+    expect(optin.match(/\bsend\(/g)).toHaveLength(1);
+    expect(optin).toMatch(/addEventListener\('click', async \(\) => \{[^}]*\bsend\(/);
+    // Nothing in src/rarity can reach the signals, the fingerprint or the accessibility settings.
+    for (const file of ['src/rarity/count.ts', 'src/rarity/optin.ts']) expect(text(file)).not.toMatch(/from '\.\.\/(signals|fingerprint|sections|replay|share)/);
+  });
+
+  it('reads the tracker snapshot from one call, always under /data/trackers/, with no cookie and no Referer', () => {
+    const load = sources.find(([file]) => file === 'src/trackers/load.ts')?.[1] ?? '';
+    const calls = load.match(/\bfetch\s*\([^\n]*/g) ?? [];
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatch(/^fetch\(`\/data\/trackers\/\$\{name\}`, \{ credentials: 'omit', referrerPolicy: 'no-referrer' \}\)/);
+  });
+
+  it('times only t-<region>.miiror.com/t, with no query, no body and no cookie', () => {
+    const urls = REGIONS.map((r) => timingUrl(r, 'miiror.com'));
+    expect(urls).toHaveLength(9);
+    for (const u of urls) expect(u).toMatch(/^https:\/\/t-[a-z]+-[a-z]+[0-9]\.miiror\.com\/t$/);
+    for (const r of REGIONS) expect(timingUrl(r, 'localhost')).toBe(`/t/${r.id}`);
+    const probe = sources.find(([file]) => file === 'src/timing/probe.ts')![1];
+    expect(probe.match(/\bfetch\s*\(/g)).toHaveLength(1);
+    expect(probe).toMatch(/credentials: 'omit'/);
+    expect(probe).toMatch(/referrerPolicy: 'no-referrer'/);
+    expect(probe).not.toMatch(/method:|body:|headers:/);
+    for (const u of urls) expect(u).not.toContain('?');
   });
 
   it('has no other way to send anything', () => {
-    const SENDERS = /XMLHttpRequest|sendBeacon|WebSocket|EventSource|RTCPeerConnection|\.submit\(|new Image\(|importScripts|serviceWorker/;
+    const SENDERS = /XMLHttpRequest|WebSocket|EventSource|RTCPeerConnection|\.submit\(|new Image\(|importScripts|serviceWorker/;
     expect(sources.filter(([, text]) => SENDERS.test(text)).map(([file]) => file)).toEqual([]);
+  });
+
+  it('keeps what the edge answers away from the share card and out of every URL', () => {
+    const share = sources.filter(([file]) => file.startsWith('src/share/'));
+    expect(share.length).toBeGreaterThan(1);
+    expect(share.filter(([, text]) => /readout|\/live|provider|resolver|route|hops|tcp/i.test(text)).map(([file]) => file)).toEqual([]);
+    const WRITES_URL = /history\.(?:pushState|replaceState)|location\.(?:href|hash|search|assign|replace)\s*(?:=[^=]|\()/;
+    expect(sources.filter(([, text]) => WRITES_URL.test(text)).map(([file]) => file)).toEqual([]);
   });
 
   it('keeps nothing in the browser between visits', () => {

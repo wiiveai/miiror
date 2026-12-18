@@ -129,10 +129,11 @@ describe('in-app browsers', () => {
 describe('shared links', () => {
   const image = {} as File;
 
-  it('point at the bare home page: no query, no fragment, no path, no user', () => {
+  it('point at the home page with the one fixed query that counts a shared visit: no fragment, no path, no user', () => {
     const u = new URL(SHARE_URL);
-    expect([u.origin, u.pathname, u.search, u.hash, u.username, u.password]).toEqual(['https://miiror.com', '/', '', '', '', '']);
-    expect(SHARE_TEXT).not.toMatch(/[?#=&]/);
+    expect([u.origin, u.pathname, u.search, u.hash, u.username, u.password]).toEqual(['https://miiror.com', '/', '?from=share', '', '', '']);
+    expect([...u.searchParams.keys()]).toEqual(['from']);
+    expect(SHARE_TEXT).toBe('Trackable without a single cookie. https://miiror.com/?from=share');
   });
 
   it('share the image where the sheet takes files, and the same fixed link where it does not', () => {

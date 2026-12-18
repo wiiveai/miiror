@@ -14,6 +14,3 @@ export function readFonts(doc: Pick<Document, 'createElement'>): string[] {
     return detectFonts((f) => { c.font = `72px ${f}`; return c.measureText(txt).width; });
   } catch { return []; }
 }
-
-export const hasOffice = (fonts: readonly string[]): boolean => fonts.some((f) => /Calibri|Cambria|Aptos|Candara/.test(f));
-export const hasAdobe = (fonts: readonly string[]): boolean => fonts.some((f) => /Myriad|Minion|Adobe/.test(f));

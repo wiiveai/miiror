@@ -73,7 +73,7 @@ test.describe('the share card', () => {
     await page.locator('#shareBtn').click();
     await expect.poll(() => page.evaluate(() => (window as unknown as Win).__shared.length), { timeout: 20_000 }).toBe(1);
     const [shared] = await page.evaluate(() => (window as unknown as Win).__shared);
-    expect(shared.text).toBe('Trackable without a single cookie. miiror.com');
+    expect(shared.text).toBe('Trackable without a single cookie. https://miiror.com/?from=share');
     expect(shared.url).toBeUndefined();
     expect(shared.files).toHaveLength(1);
     expect(shared.files![0]).toMatchObject({ name: 'miiror.png', type: 'image/png' });
@@ -94,7 +94,7 @@ test.describe('the share card', () => {
     await page.locator('#s9').evaluate((el) => el.scrollIntoView());
     await page.locator('#shareBtn').click();
     await expect.poll(() => page.evaluate(() => (window as unknown as Win).__shared.length), { timeout: 20_000 }).toBe(1);
-    expect((await page.evaluate(() => (window as unknown as Win).__shared))[0].url).toBe('https://miiror.com/');
+    expect((await page.evaluate(() => (window as unknown as Win).__shared))[0].url).toBe('https://miiror.com/?from=share');
 
     await page.evaluate(() => Object.defineProperty(navigator, 'share', { configurable: true, value: undefined }));
     await page.locator('#shareBtn').click();
