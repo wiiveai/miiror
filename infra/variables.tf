@@ -60,6 +60,17 @@ variable "deploy_workflow" {
   }
 }
 
+variable "trackers_workflow" {
+  description = "Path of the one workflow file in that repo that may upload the tracker snapshot."
+  type        = string
+  default     = ".github/workflows/trackers.yml"
+
+  validation {
+    condition     = can(regex("^\\.github/workflows/[A-Za-z0-9_.-]+\\.ya?ml$", var.trackers_workflow))
+    error_message = "trackers_workflow must be a file under .github/workflows/."
+  }
+}
+
 variable "geo_refresh_workflow" {
   description = "Path of the one workflow file in that repo that may upload the geo datasets."
   type        = string
@@ -101,6 +112,12 @@ variable "timing_zones" {
     condition     = length(var.timing_zones) <= 200
     error_message = "At most 200 timing zones: each takes one 10.10.x.0/24 subnet."
   }
+}
+
+variable "timing_names" {
+  description = "Put the t-<region>.<domain> names on the timing servers and tell the edge about them. Leave false until the domain is verified for the account that runs tofu (see \"Timing servers\" in README.md): Cloud Run refuses to map a domain it can't see you own."
+  type        = bool
+  default     = false
 }
 
 variable "log_ttl_hours" {

@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test --trace off",
-    "gen:readout": "node scripts/gen-readout-types.ts"
+    "gen:readout": "node scripts/gen-readout-types.ts",
+    "gen:og": "node scripts/gen-og.ts"
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",

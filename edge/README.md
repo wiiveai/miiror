@@ -9,6 +9,7 @@ The Go service on the VM. It ends TLS itself, answers `GET /api/readout` and ser
 - Watches the first HTTP/2 frames of each connection and builds the fingerprint `SETTINGS|WINDOW_UPDATE|PRIORITY|pseudo-header order`, for example `1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p` for Chrome.
 - Returns one JSON document per visit that validates against `contract/readout.schema.json`. Today it fills `ip`, `geo`, `network`, `anonymizer`, `tls`, `h2`, `tcp`, `headers`, `dns.token`, `logTtlHours` and `ms`. A field it can't fill is left out.
 - Serves `web/dist`. Files with a content hash in their name under `/assets/` are cached for a year. Everything else is revalidated.
+- Serves the tracker snapshot that `jobs/trackers` builds at `/data/trackers/`, from `TRACKERS_DIR`, a folder outside the release. Only the names the job writes are looked for: `_top.json`, `_sites.json`, `_meta.json` and `<first 2 chars>/<site>.json`. Every answer carries `Cache-Control: no-cache`, so a new snapshot shows on the next visit. With the setting unset or the folder missing, every path there is a plain 404 and the page names no company. The path of a site file names the site a visitor came from. The handler reads the file and keeps nothing, and the request log has no path in it.
 - Writes one log line per connection to one file: time, address, JA4, HTTP/2 fingerprint. A timer deletes lines before they reach `LOG_TTL_HOURS`. The file stops taking lines at 64 MiB until a prune makes room, and if a prune fails the file is emptied.
 - Counts 5 events per UTC day at `POST /api/count/<event>`: `visit`, `section07`, `share`, `wiive`, `shared`. The event name in the path is the whole message. The body is never read, no cookie is set or read, and the address is not used, so a count can't be tied to a visit. Rows older than 400 days are deleted.
 - Counts opted-in fingerprint hashes at `POST /api/rarity`. The readout carries a public salt in `rarity.salt`. After the visitor presses the button, the page sends `{"salt", "hash"}`, where `hash` is the SHA-256 of `salt + ":" + fingerprint hash` in lowercase hex, and gets back `{"same", "total"}`. The edge stores one count per hash and no time, address or visit. Every `RARITY_SALT_DAYS` days the salt is replaced and all hash counts are deleted. At most 100,000 different hashes are held in one period.
@@ -38,7 +39,7 @@ The Go service on the VM. It ends TLS itself, answers `GET /api/readout` and ser
 | `counts` | the daily counters, the opt-in rarity counts and `/api/stats` |
 | `trace` | `GET /api/trace`: the route from the edge to the visitor, and its rate limit |
 | `dns` | the authoritative DNS server, the one-time labels, the resolver's provider, the `*.d` certificate |
-| `server` | routing, static files, ACME, the redirect |
+| `server` | routing, static files, the tracker snapshot, ACME, the redirect |
 
 ## Build and test
 
@@ -57,6 +58,7 @@ All from the environment. These are the exact names the binary reads. It reads n
 | `LISTEN_ADDR` | `:443` | HTTPS listener |
 | `REDIRECT_ADDR` | `:80` | plain HTTP listener: ACME http-01 and the redirect |
 | `STATIC_DIR` | `web/dist` | the built client |
+| `TRACKERS_DIR` | none | the tracker snapshot served at `/data/trackers/`. It is not part of a release: on the VM it is `/opt/miiror/datasets/trackers`, filled from the bucket on each deploy and once a day. Unset, the route is a 404 |
 | `LOG_FILE` | `/var/log/miiror/requests.log` | the one request log |
 | `LOG_TTL_HOURS` | `24` | 1 to 8760. Lines are deleted before they are this old. The readout returns it as `logTtlHours` |
 | `ACME_HOSTS` | `miiror.com` | comma-separated names to get certificates for |
@@ -75,6 +77,7 @@ All from the environment. These are the exact names the binary reads. It reads n
 | `DNS_NS` | `ns1.` and `ns2.` of the zone | comma-separated name servers. The first is the SOA's primary |
 | `DNS_CAA` | `letsencrypt.org` | comma-separated CAs allowed to issue. Change it with `ACME_DIRECTORY_URL` |
 | `ASN_FILE` | none | only read when `GEO_DIR` has no ASN database, which then names the DNS provider. An address-to-network table, the `ip2asn-combined.tsv` or `.tsv.gz` from iptoasn.com, read at start and again when the file changes. With neither, no provider is named |
+| `TIMING_HOSTS` | none | comma-separated names of the timing servers, each `t-<region>.<DNS_ZONE>`. The DNS server answers each with a CNAME to `ghs.googlehosted.com`, and the policy lets the page call them. Anything else in the list stops the edge from starting |
 
 Run it locally with a throwaway certificate:
 
@@ -138,6 +141,7 @@ What the zone answers once delegated:
 | Name | Records |
 |---|---|
 | `miiror.com` | SOA, NS (`DNS_NS`), CAA (`0 issue` for each of `DNS_CAA`), A (`DNS_A`), AAAA (`DNS_AAAA`) |
+| each name in `TIMING_HOSTS` | CNAME to `ghs.googlehosted.com`, whatever type is asked |
 | each name in `DNS_NS` and `ACME_HOSTS` | A, AAAA |
 | `<anything>.d.miiror.com` | A, AAAA |
 | `_acme-challenge.d.miiror.com` | TXT, only while the `*.d` certificate is being ordered |
@@ -145,7 +149,7 @@ What the zone answers once delegated:
 
 That is what ACME needs. The certificates for `ACME_HOSTS` are proved over TLS on 443 or HTTP on 80, which needs the A and AAAA records and a CAA answer. The `*.d.miiror.com` certificate is proved with the TXT record. The CA finds no CAA at `d.miiror.com` or `www`, climbs to the apex and finds its own name there.
 
-When the DNS server is on, the `Content-Security-Policy` gains `connect-src 'self' https://*.d.miiror.com` so the page can make the fetch in step 2.
+When the DNS server is on, the `Content-Security-Policy` gains `connect-src 'self' https://*.d.miiror.com` so the page can make the fetch in step 2. With `TIMING_HOSTS` set, the same directive also names each timing server, `https://t-<region>.miiror.com`, one by one. The page's browser times 3 empty requests to each (`web/src/timing`). No wildcard covers them, so a name that isn't in the list is refused by the browser.
 
 ## `tls.real` and `tls.match`
 

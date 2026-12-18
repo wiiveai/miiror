@@ -73,6 +73,9 @@ type Config struct {
 	AAAA  netip.Addr // the VM's IPv6 address, or the zero Addr
 	Hosts []string   // other names in the zone that point at the VM, such as www.miiror.com
 	CAA   []string   // CAs allowed to issue, such as letsencrypt.org
+	// CNAME is names in the zone that are aliases for a name outside it,
+	// such as t-us-west1.miiror.com for ghs.googlehosted.com.
+	CNAME map[string]string
 
 	// Rate and Burst limit UDP responses per second to one /24 (IPv4) or
 	// /56 (IPv6). Zero means 20 and 40.
@@ -90,7 +93,8 @@ type Server struct {
 	probe  string // ".d." + zone
 	cfg    Config
 	ns     []dnsmessage.Name
-	hosts  map[string]bool // lowercase FQDNs that have the VM's address
+	hosts  map[string]bool            // lowercase FQDNs that have the VM's address
+	cname  map[string]dnsmessage.Name // lowercase FQDN to the name it is an alias for
 	rname  dnsmessage.Name
 	serial uint32
 	key    [32]byte
@@ -172,6 +176,19 @@ func New(cfg Config) (*Server, error) {
 	}
 	for _, h := range cfg.Hosts {
 		s.hosts[fqdn(h)] = true
+	}
+	for alias, target := range cfg.CNAME {
+		alias = fqdn(alias)
+		name, err := dnsmessage.NewName(fqdn(target))
+		// An alias can sit beside no other record, so it can't be the zone
+		// itself, a name server, a host or anything under d.<zone>.
+		if err != nil || alias == s.zone || !strings.HasSuffix(alias, "."+s.zone) || s.hosts[alias] || strings.HasSuffix("."+alias, s.probe) || strings.HasPrefix(alias, "_") {
+			return nil, fmt.Errorf("dns: bad alias %q for %q", alias, target)
+		}
+		if s.cname == nil {
+			s.cname = map[string]dnsmessage.Name{}
+		}
+		s.cname[alias] = name
 	}
 	if _, err := rand.Read(s.key[:]); err != nil {
 		return nil, err
@@ -353,6 +370,10 @@ func (s *Server) answer(q dnsmessage.Question, name string, src netip.Addr) (rco
 		}
 	case s.hosts[name]:
 		address(recordTTL)
+	case s.cname[name].Length != 0:
+		// An alias answers every type with the alias itself. The resolver
+		// follows it to the other zone.
+		add(recordTTL, &dnsmessage.CNAMEResource{CNAME: s.cname[name]})
 	case strings.HasSuffix(name, s.probe):
 		// *.d.<zone>: a one-time name. Note who asked, then answer.
 		if label := strings.TrimSuffix(name, s.probe); !strings.Contains(label, ".") {

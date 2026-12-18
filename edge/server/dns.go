@@ -73,14 +73,14 @@ func (c Config) dnsToken() func() string {
 // dnsHandler adds the DNS routes to the mux when the DNS server is on. It
 // returns the policy to send and the handler to serve. The policy grows by
 // one directive: the page may fetch its own one-time names under
-// d.<zone>, and nothing else.
+// d.<zone> and the timing servers (see policy), and nothing else.
 func (c Config) dnsHandler(mux *http.ServeMux) (policy string, h http.Handler) {
 	s := c.DNS.srv
 	if s == nil {
-		return csp, mux
+		return c.policy(""), mux
 	}
 	mux.Handle("/api/dns/", s)
-	return csp + "; connect-src 'self' https://*" + s.ProbeSuffix(), s.Probe(mux)
+	return c.policy("https://*" + s.ProbeSuffix()), s.Probe(mux)
 }
 
 // startDNS binds the DNS sockets and serves them until ctx ends. With an
@@ -90,7 +90,7 @@ func (c *Config) startDNS(ctx context.Context, gate *certGate) error {
 	if !d.A.IsValid() && !d.AAAA.IsValid() {
 		return nil
 	}
-	srv, err := dns.New(dns.Config{Zone: d.Zone, NS: d.NS, A: d.A, AAAA: d.AAAA, Hosts: c.ACMEHosts, CAA: d.CAA})
+	srv, err := dns.New(dns.Config{Zone: d.Zone, NS: d.NS, A: d.A, AAAA: d.AAAA, Hosts: c.ACMEHosts, CAA: d.CAA, CNAME: c.timingCNAMEs()})
 	if err != nil {
 		return err
 	}

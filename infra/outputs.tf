@@ -19,12 +19,13 @@ output "nameserver_records" {
 }
 
 output "github_variables" {
-  description = "Repository variables the deploy and geo-refresh workflows read. None is a secret."
+  description = "Repository variables the deploy, trackers and geo-refresh workflows read. None is a secret."
   value = {
     GCP_PROJECT_ID                          = var.project_id
     GCP_ZONE                                = google_compute_instance.edge.zone
     GCP_BUCKET                              = google_storage_bucket.assets.name
     GCP_DEPLOY_SERVICE_ACCOUNT              = google_service_account.deploy.email
+    GCP_TRACKERS_SERVICE_ACCOUNT            = google_service_account.trackers.email
     GCP_WORKLOAD_IDENTITY_PROVIDER          = google_iam_workload_identity_pool_provider.github.name
     GCP_DATASETS_SERVICE_ACCOUNT            = google_service_account.datasets.email
     GCP_DATASETS_WORKLOAD_IDENTITY_PROVIDER = google_iam_workload_identity_pool_provider.datasets.name
@@ -38,6 +39,16 @@ output "timing_addresses" {
       zone = zone
       ipv4 = google_compute_address.timing_ipv4[zone].address
       ipv6 = google_compute_address.timing_ipv6[zone].address
+    }
+  }
+}
+
+output "timing_servers" {
+  description = "The 9 timing servers, by region: the Cloud Run address, and the miiror name once timing_names is set and the region can be mapped."
+  value = {
+    for region, t in local.timing_regions : region => {
+      run_url = google_cloud_run_v2_service.timing[region].uri
+      name    = contains(keys(local.timing_mapped), region) ? "t-${region}.${var.domain}" : null
     }
   }
 }

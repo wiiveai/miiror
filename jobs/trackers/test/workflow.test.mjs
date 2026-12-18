@@ -13,11 +13,24 @@ const run = promisify(execFile);
 test("the workflow uses only GitHub's own actions, each pinned to a commit", async () => {
   const yml = await readFile(join(root, '.github/workflows/trackers.yml'), 'utf8');
   const uses = yml.split('\n').filter(l => /^\s*(-\s+)?uses:/.test(l)).map(l => l.replace(/^\s*(-\s+)?uses:\s*/, '').replace(/\s+#.*$/, '').trim());
-  assert.ok(uses.length >= 3, 'checkout, setup-node and upload-artifact');
+  assert.ok(uses.length >= 4, 'checkout, setup-node, upload-artifact and download-artifact');
   for (const u of uses) assert.match(u, /^actions\/[a-z0-9-]+@[0-9a-f]{40}$/, u);
   // The location database is the one download the build script does not fetch itself. Its hash must reach step 2.
   assert.match(yml, /locate\.mjs --mmdb "\$RUNNER_TEMP\/geo\.mmdb" --mmdb-sha256 "\$GEO_MMDB_SHA256"/);
   assert.match(yml, /curl [^\n]*--proto '=https'/);
+  // The snapshot goes to datasets/trackers/ in the bucket, from a job that holds the token and runs no repo code.
+  const publish = yml.slice(yml.indexOf('\n  publish:'));
+  assert.match(publish, /gcloud storage rsync --recursive --delete-unmatched-destination-objects snapshot "gs:\/\/\$BUCKET\/datasets\/trackers"/);
+  // The list of hashes the VM checks is made after the names are checked and before anything is uploaded.
+  const [check, sums, upload] = ['name: Check the snapshot', "xargs -0 sha256sum > \"$RUNNER_TEMP/sha256sums\"", 'name: Upload to the bucket'].map(t => publish.indexOf(t));
+  assert.ok(check > 0 && check < sums && sums < upload, 'check the names, list the hashes, then upload');
+  assert.match(publish, /mv "\$RUNNER_TEMP\/sha256sums" _sha256sums/);
+  assert.match(publish, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(publish, /vars\.GCP_TRACKERS_SERVICE_ACCOUNT/);
+  assert.doesNotMatch(publish, /actions\/checkout|pnpm|node /);
+  const build = yml.slice(0, yml.indexOf('\n  publish:'));
+  assert.doesNotMatch(build, /id-token/);
+  assert.equal(yml.match(/id-token: write/g).length, 1);
   assert.match((await readFile(join(root, 'package.json'), 'utf8')), /"packageManager": "pnpm@\d+\.\d+\.\d+\+sha512\.[0-9a-f]{128}"/);
 });
 
