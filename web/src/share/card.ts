@@ -1,5 +1,6 @@
 import { mulberry } from '../particles/rng';
 import { genFigure } from '../particles/shapes/figure';
+import type { Signals } from '../signals';
 
 /** A number and the words under it. */
 export type Stat = [value: string, label: string];
@@ -36,4 +37,12 @@ export function cardStats(signalsRead: number, geoSecs?: string): Stat[] {
   const stats: Stat[] = [[String(signalsRead), 'signals read about me'], ['0', 'cookies used']];
   if (geoSecs) stats.push([`${geoSecs} s`, 'to find my street']);
   return stats;
+}
+
+/**
+ * Draws the card for this visit. Of everything the page has read, it takes 2 things:
+ * how many signals there were, and the seconds to a location the visitor allowed. The rest never reaches the canvas.
+ */
+export function renderCard(card: HTMLCanvasElement, signals: Signals, signalsRead: number): void {
+  drawCard(card, cardStats(signalsRead, signals.geoSecs));
 }

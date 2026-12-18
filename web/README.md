@@ -11,6 +11,7 @@ The miiror.com client: Vite and TypeScript, no framework, nothing loaded from an
 | `pnpm --filter @miiror/web test` | Vitest: signal readers, device ID hash, readout parsing, host rules |
 | `pnpm --filter @miiror/web test:e2e` | Playwright: 1440 x 900 and 390 x 844, all 9 sections |
 | `pnpm --filter @miiror/web gen:readout` | rewrites `src/readout/types.gen.ts` from the contract |
+| `pnpm --filter @miiror/web gen:og` | redraws `public/og.png`, the one image every link preview uses |
 
 ## Layout
 
@@ -20,7 +21,7 @@ The miiror.com client: Vite and TypeScript, no framework, nothing loaded from an
 | `src/signals` | one file per browser signal, plus the device ID hash |
 | `src/sections` | `s01` to `s09`, the footer and the scroll tracker |
 | `src/replay` | the in-memory recorder, the replay and the typing rhythm box |
-| `src/share` | the share card and its 2 buttons |
+| `src/share` | the share card, its 2 buttons, and the press-and-hold image for in-app browsers |
 | `src/ui` | hud, rail, toast, hesitation label |
 | `src/readout` | the one request to `GET /api/readout`, checked against the contract |
 | `fixtures/readout.json` | what the dev server answers on `/api/readout` |
