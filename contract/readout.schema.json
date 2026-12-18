@@ -16,13 +16,13 @@
       "city": { "type": "string" }, "region": { "type": "string" }, "country": { "type": "string" },
       "lat": { "type": "number" }, "lon": { "type": "number" },
       "radiusKm": { "type": "number", "description": "The database's own accuracy radius." },
-      "source": { "type": "string", "description": "Dataset name and date, shown on the page." },
+      "source": { "type": "string", "description": "Dataset name and date, shown on the page: the credit the dataset's licence asks for. Sent whenever geo or network holds data from the dataset, so geo can be source and sourceUrl alone. The same line credits route.hops[].owner and city and dns.provider." },
       "sourceUrl": { "type": "string", "description": "Optional. Where the dataset's licence says the source line must link. The page prints source as a link to it." } } },
     "network": { "type": "object", "additionalProperties": false, "properties": {
-      "asn": { "type": "integer" }, "owner": { "type": "string" },
+      "asn": { "type": "integer" }, "owner": { "type": "string", "description": "Sent only when kind is company or university. Page only: never in a share, a URL or a log line." },
       "kind": { "enum": ["isp", "company", "university", "hosting", "mobile", "unknown"] },
       "rdns": { "type": "string" } } },
-    "anonymizer": { "type": "object", "additionalProperties": false, "description": "tor is true or false whenever the Tor exit list is loaded. vpn, proxy and datacenter are sent only when true: the address is on a published list. Left out means not on a list, never not a VPN.", "properties": {
+    "anonymizer": { "type": "object", "additionalProperties": false, "description": "tor is true or false while the edge holds a Tor exit list 8 days old or less, and left out otherwise. vpn, proxy and datacenter are sent only when true: the address is on a published list no more than 45 days old. Left out means not on a list or no list, never not a VPN. No flag is false by default.", "properties": {
       "vpn": { "type": "boolean" }, "proxy": { "type": "boolean" }, "tor": { "type": "boolean" }, "datacenter": { "type": "boolean" } } },
     "tls": { "type": "object", "additionalProperties": false, "properties": {
       "ja4": { "type": "string" }, "library": { "type": "string" },

@@ -36,7 +36,7 @@ ACME_HOSTS=${domain}
 ACME_DIRECTORY_URL=${acme_directory_url}
 ACME_CACHE_DIR=/var/lib/miiror/acme
 GEO_DIR=/opt/miiror/datasets/geo
-REVERSE_DNS=on
+REVERSE_DNS=off
 COUNTS_FILE=/var/lib/miiror/counts.json
 RARITY_SALT_DAYS=30
 DNS_ADDR=:53
@@ -44,7 +44,6 @@ DNS_ZONE=${domain}
 DNS_NS=ns1.${domain},ns2.${domain}
 DNS_A=${ipv4}
 DNS_AAAA=${ipv6}
-ASN_FILE=/opt/miiror/datasets/ip2asn-combined.tsv.gz
 MIIROR_EOF
 chown root:miiror /etc/miiror/edge.env
 chmod 0640 /etc/miiror/edge.env

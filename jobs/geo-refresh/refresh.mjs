@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Downloads this month's DB-IP Lite databases and the Tor, VPN, relay and datacenter lists, checks each one,
-// and writes the 6 files edge/geo reads plus _meta.json. See README.md.
+// Downloads this month's DB-IP Lite databases and the Tor, relay and datacenter lists, checks each one,
+// and writes the 5 files edge/geo reads plus _meta.json, which carries the day and every file's SHA-256. See README.md.
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';

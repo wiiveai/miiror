@@ -18,13 +18,6 @@
       ]
     },
     {
-      "file": "vpn.txt",
-      "sources": [
-        { "name": "Mullvad relay list", "url": "https://api.mullvad.net/www/relays/all/", "format": "json", "keys": ["ipv4_addr_in", "ipv6_addr_in"], "min": 100,
-          "terms": "Mullvad's own public list of its servers." }
-      ]
-    },
-    {
       "file": "proxy.txt",
       "sources": [
         { "name": "Apple iCloud Private Relay egress ranges", "url": "https://mask-api.icloud.com/egress-ip-ranges.csv", "format": "lines", "min": 10000,

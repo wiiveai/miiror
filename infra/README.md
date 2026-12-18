@@ -10,6 +10,7 @@ OpenTofu for the miiror GCP project. miiror has its own project, apart from the 
 | `vm.tf` | one e2-small Debian 12 VM, `miiror-edge`, and its startup script |
 | `storage.tf` | one private bucket, and the VM's service account that can read it and nothing else |
 | `deploy.tf` | Workload Identity Federation for GitHub Actions, and the deploy service account |
+| `datasets.tf` | a second Workload Identity pool and the `miiror-datasets` service account: the `geo-refresh` workflow, and only it, may write and replace objects under `datasets/geo/` |
 | `timing.tf` | extra tiny VMs in other regions. None by default. See "Timing VMs" |
 | `files/` | the startup script, the systemd unit, the journal cap, `miiror-deploy` and `miiror-log-ttl` |
 | `tests/` | plan-time checks run with `tofu test`, and shell tests for the 2 scripts. None needs GCP credentials |
@@ -39,7 +40,7 @@ These are off because of rule 2 in `AGENTS.md`: the edge keeps request logs for 
 | Prefix | What | Who writes it |
 |---|---|---|
 | `fonts/` | the licensed font files. Never in this repo | the founder, by hand |
-| `datasets/` | the tracker snapshot, and under `datasets/geo/` the 6 files `edge/geo` reads: the DB-IP Lite city and ASN databases and the Tor, VPN, relay and datacenter lists | `jobs`. `geo-refresh` stops at a workflow artifact, and someone copies it up by hand: see `jobs/geo-refresh/README.md` |
+| `datasets/` | the tracker snapshot, and under `datasets/geo/` the files `edge/geo` reads: the DB-IP Lite city and ASN databases, the Tor, relay and datacenter lists, and `_meta.json` with the day and each file's SHA-256 | `jobs`. The `upload` job of `.github/workflows/geo-refresh.yml` writes `datasets/geo/` every week as `miiror-datasets`, which can create and replace objects under that prefix and can't read, list or touch anything else |
 | `releases/<release id>/` | `edge` and `web.tar.gz`. Deleted after 30 days | the deploy workflow |
 
 A release id is `<commit sha>-<run id>-<run attempt>`. Every attempt gets its own folder, because the deploy account can create objects but can't replace one.
@@ -61,7 +62,7 @@ On the VM, `miiror-deploy`:
 4. If that fails, points `current` back at the release that was live before, restarts, checks again, and exits non-zero either way so the workflow goes red. A first deploy has nothing to go back to and is left in place.
 5. Keeps 3 releases on the VM: the live one, the one before, and 1 more.
 
-Datasets live in `/opt/miiror/datasets`, shared by every release. A rollback does not put old datasets back. The edge reads `datasets/geo` only when it starts, and a deploy is what restarts it, so new geo files go live with the next deploy: run the `deploy` workflow by hand after uploading them. The edge starts without them too, and then leaves `geo`, `network` and `anonymizer` out of the readout.
+Datasets live in `/opt/miiror/datasets`, shared by every release. A rollback does not put old datasets back. The edge reads `datasets/geo` only when it starts, and a deploy is what restarts it, so new geo files go live with the next deploy: run the `deploy` workflow after a `geo-refresh` run. The edge loads a geo file only when it matches its hash in `_meta.json`, and stops using one that is too old (the Tor list after 8 days), so a half-copied or stale folder leaves fields out and never shows wrong ones. The edge starts without the files too, and then leaves `geo`, `network` and `anonymizer` out of the readout.
 
 The unit runs as the user `miiror`, not root, with `CAP_NET_RAW` and `CAP_NET_BIND_SERVICE` and no other capability.
 
@@ -82,7 +83,7 @@ The workflow skips itself until the repository variables in step 5 below are set
 | `ACME_DIRECTORY_URL` | the `acme_directory_url` variable. Let's Encrypt production by default |
 | `ACME_CACHE_DIR` | `/var/lib/miiror/acme`. The `*.d.<domain>` certificate and its account key go here too |
 | `GEO_DIR` | `/opt/miiror/datasets/geo`, which `miiror-deploy` fills from `datasets/geo/` in the bucket. The edge reads it once, at start |
-| `REVERSE_DNS` | `on`. The edge asks the VM's resolver for the visitor address's PTR name and waits 150 ms at most |
+| `REVERSE_DNS` | `off`. With `on` the edge would send the visitor's address to the VM's resolver, and on to the reverse zone's name servers, for a PTR name. That is an outbound request while serving a visit, so it stays off |
 | `COUNTS_FILE` | `/var/lib/miiror/counts.json` |
 | `RARITY_SALT_DAYS` | `30` |
 | `DNS_ADDR` | `:53`, UDP and TCP |
@@ -90,7 +91,6 @@ The workflow skips itself until the repository variables in step 5 below are set
 | `DNS_NS` | `ns1.<domain>,ns2.<domain>`, the same 2 names as the `nameserver_records` output |
 | `DNS_A` | the `ipv4` output. Setting it turns the DNS server on |
 | `DNS_AAAA` | the `ipv6` output |
-| `ASN_FILE` | `/opt/miiror/datasets/ip2asn-combined.tsv.gz`, copied from `datasets/` in the bucket by `miiror-deploy` |
 
 `STATS_TOKEN`, the bearer token for `GET /api/stats`, is not in `edge.env`. The startup script makes it on the VM, once, in `/etc/miiror/stats.env` (root and `miiror` can read it), and the unit loads that file too. It is never in the repo, the OpenTofu state or the instance metadata. Read it with `sudo cat /etc/miiror/stats.env`. To replace it: delete the file, run `sudo google_metadata_script_runner startup`, then `sudo systemctl restart miiror-edge`.
 
@@ -100,7 +100,7 @@ The workflow skips itself until the repository variables in step 5 below are set
 
 `DNS_CAA` is not set, so the zone's CAA record allows `letsencrypt.org` and no other CA. That covers Let's Encrypt production and staging. If `acme_directory_url` ever names another CA, add `DNS_CAA` with that CA's domain to the startup script in the same change, or the CA will refuse to issue.
 
-No job writes `ip2asn-combined.tsv.gz` to the bucket yet. Until one does, the edge logs once that the file is missing and `GET /api/dns/<token>` returns the resolver's masked address with no provider name. The page hides the line in that case.
+`ASN_FILE` is not set. The DNS server names a resolver's provider from the ASN database in `GEO_DIR`, the same file the readout and the trace use, so there is one network table and one job that refreshes it. Until `datasets/geo/` holds the files, `GET /api/dns/<token>` returns the resolver's masked address with no provider name, and the page hides the line.
 
 The unit has `ProtectSystem=strict`, so the edge can write 2 folders and nothing else. systemd makes both, owned by `miiror`, mode 0700:
 
@@ -162,9 +162,11 @@ The apply turns on the APIs it needs. If it fails on an API that was enabled sec
 
 ### 5. Set the repository variables
 
-`tofu output github_variables` prints 5 values. Set each as a repository variable (Settings, Secrets and variables, Actions, Variables). None is a secret.
+`tofu output github_variables` prints 7 values. Set each as a repository variable (Settings, Secrets and variables, Actions, Variables). None is a secret.
 
-`GCP_PROJECT_ID`, `GCP_ZONE`, `GCP_BUCKET`, `GCP_DEPLOY_SERVICE_ACCOUNT`, `GCP_WORKLOAD_IDENTITY_PROVIDER`
+`GCP_PROJECT_ID`, `GCP_ZONE`, `GCP_BUCKET`, `GCP_DEPLOY_SERVICE_ACCOUNT`, `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_DATASETS_SERVICE_ACCOUNT`, `GCP_DATASETS_WORKLOAD_IDENTITY_PROVIDER`
+
+The last 2 are for `geo-refresh`. Until they are set, its upload job is skipped and the files stay a workflow artifact.
 
 ### 6. Upload the fonts
 
@@ -244,7 +246,7 @@ tofu fmt -check -recursive
 tofu init -backend=false
 tofu validate
 tofu test
-bash tests/static_checks.sh   # no load balancer or CDN, no IAM grant beyond the 7 listed, no logs, no key, the unit keeps what the SYN capture needs
+bash tests/static_checks.sh   # no load balancer or CDN, no IAM grant beyond the 9 listed, no logs, no key, the unit keeps what the SYN capture needs
 bash tests/deploy_test.sh     # miiror-deploy: hashes, health check, rollback
 bash tests/log_ttl_test.sh    # miiror-log-ttl: prunes while the edge is down
 shellcheck files/*.sh tests/*.sh

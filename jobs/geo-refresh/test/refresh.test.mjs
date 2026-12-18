@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,10 +26,6 @@ async function config() {
 // What each source answers, in the shape the real one has, with documentation addresses.
 const bodies = {
   'https://check.torproject.org/torbulkexitlist': '192.0.2.77\n198.51.100.9\n192.0.2.77\n',
-  'https://api.mullvad.net/www/relays/all/': JSON.stringify([
-    { hostname: 'xx-exm-wg-001', type: 'wireguard', active: true, ipv4_addr_in: '198.51.100.70', ipv6_addr_in: '2001:db8:1000:beef::a01f' },
-    { hostname: 'xx-exm-ovpn-001', type: 'openvpn', active: true, ipv4_addr_in: '198.51.100.71', ipv6_addr_in: '' },
-  ]),
   'https://mask-api.icloud.com/egress-ip-ranges.csv': '203.0.113.128/25,CH,CH-ZH,Zurich,\n2001:db8:3000::/64,PT,PT-11,Lisbon,\n',
   'https://ip-ranges.amazonaws.com/ip-ranges.json': JSON.stringify({
     syncToken: '1', createDate: '2026-12-01-00-00-00',
@@ -68,7 +65,7 @@ test('downloads the monthly files, loads the tiny fixture database and writes wh
   const { files, meta } = await build(await config(), { fetch, now });
   await write(files, out);
 
-  assert.deepEqual((await readdir(out)).sort(), ['_meta.json', 'datacenter.txt', 'dbip-asn-lite.mmdb', 'dbip-city-lite.mmdb', 'proxy.txt', 'tor.txt', 'vpn.txt']);
+  assert.deepEqual((await readdir(out)).sort(), ['_meta.json', 'datacenter.txt', 'dbip-asn-lite.mmdb', 'dbip-city-lite.mmdb', 'proxy.txt', 'tor.txt']);
 
   const city = new Reader(await readFile(join(out, 'dbip-city-lite.mmdb')));
   assert.equal(city.metadata.databaseType, 'DBIP-City-Lite');
@@ -84,7 +81,6 @@ test('downloads the monthly files, loads the tiny fixture database and writes wh
 
   const lines = async f => (await readFile(join(out, f), 'utf8')).split('\n').filter(l => l && !l.startsWith('#'));
   assert.deepEqual(await lines('tor.txt'), ['192.0.2.77', '198.51.100.9']); // the repeat is written once
-  assert.deepEqual(await lines('vpn.txt'), ['198.51.100.70', '198.51.100.71', '2001:db8:1000:beef::a01f']);
   assert.deepEqual(await lines('proxy.txt'), ['2001:db8:3000::/64', '203.0.113.128/25']);
   assert.deepEqual(await lines('datacenter.txt'), ['198.51.100.0/25', '198.51.100.128/26', '2001:db8:2000::/40', '2001:db8:2100::/40']);
   assert.match(await readFile(join(out, 'datacenter.txt'), 'utf8'), /^# AWS address ranges, 2 entries, fetched 2026-12-18 from https:\/\/ip-ranges\.amazonaws\.com\/ip-ranges\.json\n# Google Cloud/);
@@ -97,6 +93,15 @@ test('downloads the monthly files, loads the tiny fixture database and writes wh
   assert.equal(meta.databases['dbip-city-lite.mmdb'].built, '2026-12-01');
   assert.equal(meta.lists['datacenter.txt'].entries, 4);
   assert.deepEqual(JSON.parse(await readFile(join(out, '_meta.json'), 'utf8')), meta);
+
+  // The edge loads a file only when it matches the hash _meta.json gives it, and reads the day from "generated".
+  assert.equal(meta.generated, '2026-12-18');
+  const hashes = { ...meta.databases, ...meta.lists };
+  for (const f of (await readdir(out)).filter(f => f !== '_meta.json')) {
+    assert.equal(hashes[f].sha256, createHash('sha256').update(await readFile(join(out, f))).digest('hex'), f);
+  }
+  const go = await readFile(join(root, 'edge/geo/geo.go'), 'utf8');
+  for (const tag of ['json:"generated"', 'json:"databases"', 'json:"lists"', 'json:"sha256"', 'MetaFile = "_meta.json"']) assert.ok(go.includes(tag), tag);
 });
 
 test('early in the month, before DB-IP has published, it takes the month before', async () => {
@@ -132,10 +137,10 @@ test('a download that is not the real thing stops the run before anything is wri
   await fails({ 'https://check.torproject.org/torbulkexitlist': '<html>busy</html>\n' }, /Tor Project bulk exit list: "<html>busy<\/html>" is not an address/);
   await fails({ 'https://check.torproject.org/torbulkexitlist': '' }, /Tor Project bulk exit list: 0 entries, expected at least 1/);
   await fails({ 'https://www.gstatic.com/ipranges/cloud.json': null }, /cloud\.json: HTTP 404/);
-  await fails({ 'https://api.mullvad.net/www/relays/all/': '{"error":' }, /JSON/);
+  await fails({ 'https://ip-ranges.amazonaws.com/ip-ranges.json': '{"error":' }, /JSON/);
 
   assert.equal(await readFile(join(out, '_meta.json'), 'utf8'), before);
-  assert.equal((await readdir(out)).length, 7);
+  assert.equal((await readdir(out)).length, 6);
 });
 
 test('only https, and only into its own folder', async t => {
@@ -169,7 +174,8 @@ test('the file names are the ones edge/geo opens', async () => {
   const cfg = await realConfig();
   const written = [...cfg.databases.files.map(f => f.file), ...cfg.lists.map(l => l.file)].sort();
   assert.equal(opened.length, 6);
-  assert.deepEqual(written, opened);
+  // The edge would read a vpn.txt, and the job writes none: no VPN list with a licence that allows this use is known.
+  assert.deepEqual(written, opened.filter(f => f !== 'vpn.txt'));
   // The credit the job prints is the one the edge puts in geo.source.
   assert.ok(go.includes(`"${cfg.databases.credit}, "`));
   assert.ok(go.includes(`"${cfg.databases.creditUrl}"`));
@@ -183,14 +189,45 @@ test('every source is https, says whose it is, and the databases are CC BY 4.0',
     assert.match(s.url, /^https:\/\//, s.name);
     assert.ok(s.terms && s.name && s.min > 1, s.name);
   }
+  // Each list comes from the party it describes, published for sites to use. A list with no licence or terms is not taken.
+  const hosts = cfg.lists.flatMap(l => l.sources.map(s => new URL(s.url).host)).sort();
+  assert.deepEqual(hosts, ['check.torproject.org', 'ip-ranges.amazonaws.com', 'mask-api.icloud.com', 'www.gstatic.com']);
+  // The README carries the credit for every source, so the page can print it.
+  const readme = await readFile(join(here, '../README.md'), 'utf8');
+  for (const l of cfg.lists) for (const s of l.sources) assert.ok(readme.includes(s.name), `README does not credit ${s.name}`);
+  assert.ok(readme.includes(cfg.databases.credit) && readme.includes(cfg.databases.creditUrl));
 });
 
 test("the workflow uses only GitHub's own actions, each pinned to a commit", async () => {
   const yml = await readFile(join(root, '.github/workflows/geo-refresh.yml'), 'utf8');
   const uses = yml.split('\n').filter(l => /^\s*(-\s+)?uses:/.test(l)).map(l => l.replace(/^\s*(-\s+)?uses:\s*/, '').replace(/\s+#.*$/, '').trim());
-  assert.ok(uses.length >= 3, 'checkout, setup-node and upload-artifact');
+  assert.ok(uses.length >= 4, 'checkout, setup-node, upload-artifact and download-artifact');
   for (const u of uses) assert.match(u, /^actions\/[a-z0-9-]+@[0-9a-f]{40}$/, u);
   assert.match(yml, /node jobs\/geo-refresh\/refresh\.mjs/);
+});
+
+test('the workflow uploads to the folder the VM copies GEO_DIR from, and only the upload job gets a Google token', async () => {
+  const yml = await readFile(join(root, '.github/workflows/geo-refresh.yml'), 'utf8');
+  const deploy = await readFile(join(root, 'infra/files/miiror-deploy.sh'), 'utf8');
+  const startup = await readFile(join(root, 'infra/files/startup.sh.tftpl'), 'utf8');
+  // miiror-deploy copies datasets/ in the bucket to <root>/datasets, and the edge reads <root>/datasets/geo.
+  assert.match(deploy, /rsync .*"\$src\/datasets" "\$root\/datasets"/);
+  assert.match(startup, /^GEO_DIR=\/opt\/miiror\/datasets\/geo$/m);
+  const dests = [...yml.matchAll(/gs:\/\/\$BUCKET\/(\S+?)\/\$f/g)].map(m => m[1]);
+  assert.ok(dests.length >= 1);
+  for (const d of dests) assert.equal(d, 'datasets/geo');
+  // Every file the job writes is in the upload, and _meta.json goes last.
+  const cfg = await realConfig();
+  const list = yml.match(/for f in ([^;]+); do/)[1].trim().split(/\s+/);
+  assert.deepEqual(list.slice(0, -1).sort(), [...cfg.databases.files.map(f => f.file), ...cfg.lists.map(l => l.file)].sort());
+  assert.equal(list.at(-1), '_meta.json');
+  // The job that runs this repo's code and its packages has no id-token permission.
+  const [build, upload] = yml.split(/^  upload:$/m);
+  assert.ok(upload, 'an upload job');
+  assert.doesNotMatch(build, /id-token/);
+  assert.match(upload, /id-token: write/);
+  assert.doesNotMatch(upload, /pnpm|node |checkout/);
+  assert.match(upload, /sha256sum --check/);
 });
 
 test('tests name documentation addresses only', async () => {
