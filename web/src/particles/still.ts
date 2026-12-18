@@ -68,10 +68,10 @@ export function createStill(gl: HTMLCanvasElement): Still {
       for (let k = 0, i = 0; k < n; k += step, i = (i + STRIDE) % n) {
         const x = pos[2 * i], y = pos[2 * i + 1], seed = seeds[i];
         if (x < -4 || y < -4 || x > v.w + 4 || y > v.h + 4) continue;
-        let k = 1;
-        if (v.ring) { const dx = x - v.ring.x, dy = y - v.ring.y; k = dx * dx + dy * dy < r2 ? 1.3 : .3; }
+        let boost = 1;
+        if (v.ring) { const dx = x - v.ring.x, dy = y - v.ring.y; boost = dx * dx + dy * dy < r2 ? 1.3 : .3; }
         const hue = (x * .0012 + y * .0008 + seed * .16) % 1, s = v.size * (.6 + 1.7 * ((seed * 7.13) % 1)) * .8;
-        c.globalAlpha = Math.min(1, base * k);
+        c.globalAlpha = Math.min(1, base * boost);
         c.fillStyle = colours[Math.floor(hue * HUES) % HUES];
         c.fillRect(x - s / 2, y - s / 2, s, s);
       }
