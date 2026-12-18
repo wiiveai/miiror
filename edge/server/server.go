@@ -17,6 +17,7 @@ import (
 	"github.com/wiiveai/miiror/edge/readout"
 	"github.com/wiiveai/miiror/edge/reqlog"
 	"github.com/wiiveai/miiror/edge/tcpfp"
+	"github.com/wiiveai/miiror/edge/trace"
 )
 
 // csp is the policy for every response. The client is one script, one
@@ -34,6 +35,7 @@ const csp = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'u
 func Handler(c Config, lg *reqlog.Log) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/api/readout", readout.Handler{LogTTLHours: c.LogTTLHours, DNSToken: c.dnsToken(), TCP: c.TCP})
+	mux.Handle("/api/trace", trace.New(nil)) // nil: owner and city wait for edge/geo
 	mux.Handle("/api/", http.NotFoundHandler())
 	mux.Handle("/", static(c.StaticDir))
 	policy, next := c.dnsHandler(mux)

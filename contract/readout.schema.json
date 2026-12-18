@@ -38,6 +38,18 @@
       "token": { "type": "string", "description": "One-time label, random per readout. The page fetches https://<token>.d.miiror.com/x, then GET /api/dns/<token>. Left out when the edge runs no DNS." },
       "provider": { "type": "string", "description": "Who runs the resolver, from its network number: Cloudflare, Google, Quad9, OpenDNS, NextDNS, or the network owner's name (the ISP). Not in the readout: returned by GET /api/dns/<token> once the lookup has arrived, and left out when the network is unknown." },
       "resolverMasked": { "type": "string", "description": "The resolver's address, masked like ip.masked. Not in the readout: returned by GET /api/dns/<token>, which answers 204 until the lookup arrives." } } },
+    "route": { "type": "object", "additionalProperties": false,
+      "description": "Not in /api/readout. GET /api/trace returns { v, ms, route }: the hops from the edge to the address the request came from. It takes no parameter. It answers within 4 s with the hops it has, and 429 with Retry-After after 1 trace per address per 10 minutes or while 20 traces are running.",
+      "properties": {
+        "reached": { "type": "boolean", "description": "True when the visitor's own address answered. False when the trace ran out of time or the address stays silent." },
+        "hops": { "type": "array", "description": "Nearest the edge first. A router that did not answer is left out, so n can skip. The last hop is always the visitor.", "items": {
+          "type": "object", "additionalProperties": false, "not": { "required": ["you", "addrMasked"] }, "properties": {
+            "n": { "type": "integer", "minimum": 1, "description": "Hops from the edge. Missing on the last hop when reached is false." },
+            "addrMasked": { "type": "string", "description": "The router's address, masked like ip.masked. Never present on the last hop." },
+            "owner": { "type": "string", "description": "Network owner from edge/geo. Left out when unknown." },
+            "city": { "type": "string", "description": "City from edge/geo. Left out when unknown." },
+            "rttMs": { "type": "number", "description": "Round trip from the edge to this hop, in milliseconds." },
+            "you": { "const": true, "description": "Only on the last hop: the visitor. It has no address, owner or city." } } } } } },
     "headers": { "type": "object", "additionalProperties": false, "properties": {
       "languages": { "type": "array", "items": { "type": "string" } },
       "referrerHost": { "type": "string" }, "gpc": { "type": "boolean" },

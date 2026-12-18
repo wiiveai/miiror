@@ -104,7 +104,7 @@ The unit has `ProtectSystem=strict`, so the edge can write 2 folders and nothing
 
 ### What the edge doesn't do yet
 
-The edge in `edge/` listens on 443, 80 and, because `DNS_A` is set, 53, and reads each visitor's SYN from a packet socket, which is what `CAP_NET_RAW` is for today. It doesn't run a traceroute yet. The firewall rule for ICMP is here so that can ship without an infra change.
+The edge in `edge/` listens on 443, 80 and, because `DNS_A` is set, 53, and reads each visitor's SYN from a packet socket. It runs the traceroute for `GET /api/trace` with the ICMP firewall rules and the `CAP_NET_RAW` capability above, and needs nothing else for it: no setting, no port, no folder. `CAP_NET_RAW` covers both the packet socket and the traceroute.
 
 Port 53 needs nothing new on the VM: `CAP_NET_BIND_SERVICE` covers it, the firewall already lets 53/udp and 53/tcp in, and the DNS server writes only to `/var/lib/miiror/acme`.
 
