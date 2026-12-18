@@ -27,7 +27,10 @@ export const isToken = (token: unknown): token is string => typeof token === 'st
  */
 export async function askOneTimeName(token: string): Promise<void> {
   if (!isToken(token)) return;
-  await fetch(`https://${token}.d.${location.hostname}/x`, { mode: 'no-cors', credentials: 'omit', cache: 'no-store' }).catch(() => {});
+  // The lookup is what matters and it happens first. A name that never answers must not hold the DNS line back.
+  try {
+    await fetch(`https://${token}.d.${location.hostname}/x`, { mode: 'no-cors', credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(4000) });
+  } catch { /* no answer, a refused certificate or a timeout: the edge is asked anyway */ }
 }
 
 /** Which resolver came asking. 204 means not yet (the edge already waited 3 s), so ask again, 3 times at most. */

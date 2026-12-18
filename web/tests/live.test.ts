@@ -47,6 +47,23 @@ describe('DNS provider', () => {
     expect(await dnsProvider(readoutFixture as Readout)).toBe('Example DNS');
     expect(asked).toHaveLength(2);
   });
+  it('gives the one-time name 4 s, then asks the edge anyway', async () => {
+    vi.stubGlobal('location', { hostname: 'miiror.com', search: '' });
+    const waits: number[] = [], asked: string[] = [];
+    const real = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => { waits.push(ms); return real(ms === 4000 ? 5 : ms); });
+    // A name that resolves and then never answers: only the signal ends it.
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+      asked.push(url);
+      if (url.startsWith('https://')) return new Promise((_, no) => init?.signal?.addEventListener('abort', () => no(new Error('timeout'))));
+      return Promise.resolve({ status: 200, json: async () => dnsFixture });
+    });
+    try {
+      expect(await dnsProvider(readoutFixture as Readout)).toBe('Example DNS');
+      expect(asked).toEqual([`https://${TOKEN}.d.miiror.com/x`, `/api/dns/${TOKEN}`]);
+      expect(waits[0]).toBe(4000);
+    } finally { vi.restoreAllMocks(); }
+  });
   it('makes no request without a token', async () => {
     const asked = fakeFetch();
     expect(await dnsProvider(null)).toBeNull();
