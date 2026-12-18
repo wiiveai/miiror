@@ -27,18 +27,20 @@ allowed="google_compute_instance_iam_member.deploy_logs_in
 google_iap_tunnel_instance_iam_member.deploy_tunnels
 google_project_iam_member.deploy_lookup
 google_service_account_iam_member.deploy_uses_edge
+google_service_account_iam_member.github_is_datasets
 google_service_account_iam_member.github_is_deploy
 google_service_account_iam_member.github_is_trackers
+google_storage_bucket_iam_member.datasets_writes_geo
 google_storage_bucket_iam_member.deploy_writes_releases
 google_storage_bucket_iam_member.edge_reads_assets
 google_storage_bucket_iam_member.trackers_writes_snapshot"
 found="$(sed -nE 's/^resource "(google_[a-z0-9_]*_iam_(member|binding|policy)|google_[a-z0-9_]*_(acl|access_control))" "([^"]+)".*/\1.\4/p' "$dir"/*.tf | sort)"
 if [[ "$found" != "$allowed" ]]; then
-  fail "the IAM grants are not the 9 this check allows:"
+  fail "the IAM grants are not the 11 this check allows:"
   diff <(echo "$allowed") <(echo "$found") >&2 || true
 fi
 
-# 3. Members are the 2 service accounts and the federated repo. Never a
+# 3. Members are the 3 service accounts and the federated repo. Never a
 #    person, a group, a domain or everyone.
 if grep -nE '(allUsers|allAuthenticatedUsers|"(user|group|domain):)' "$dir"/*.tf; then
   fail "no grant may name a person, a group, a domain or everyone"

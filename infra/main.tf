@@ -16,6 +16,10 @@ locals {
   deploy_workflow_ref   = "${var.github_repository}/${var.deploy_workflow}@refs/heads/main"
   trackers_workflow_ref = "${var.github_repository}/${var.trackers_workflow}@refs/heads/main"
 
+  # Where the geo-refresh workflow uploads. miiror-deploy copies datasets/ to
+  # /opt/miiror/datasets, and the edge reads GEO_DIR=/opt/miiror/datasets/geo.
+  geo_prefix = "datasets/geo/"
+
   services = [
     "cloudresourcemanager.googleapis.com",
     "compute.googleapis.com",

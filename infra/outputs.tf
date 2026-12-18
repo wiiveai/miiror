@@ -19,14 +19,16 @@ output "nameserver_records" {
 }
 
 output "github_variables" {
-  description = "Repository variables the deploy and trackers workflows read. None is a secret."
+  description = "Repository variables the deploy, trackers and geo-refresh workflows read. None is a secret."
   value = {
-    GCP_PROJECT_ID                 = var.project_id
-    GCP_ZONE                       = google_compute_instance.edge.zone
-    GCP_BUCKET                     = google_storage_bucket.assets.name
-    GCP_DEPLOY_SERVICE_ACCOUNT     = google_service_account.deploy.email
-    GCP_TRACKERS_SERVICE_ACCOUNT   = google_service_account.trackers.email
-    GCP_WORKLOAD_IDENTITY_PROVIDER = google_iam_workload_identity_pool_provider.github.name
+    GCP_PROJECT_ID                          = var.project_id
+    GCP_ZONE                                = google_compute_instance.edge.zone
+    GCP_BUCKET                              = google_storage_bucket.assets.name
+    GCP_DEPLOY_SERVICE_ACCOUNT              = google_service_account.deploy.email
+    GCP_TRACKERS_SERVICE_ACCOUNT            = google_service_account.trackers.email
+    GCP_WORKLOAD_IDENTITY_PROVIDER          = google_iam_workload_identity_pool_provider.github.name
+    GCP_DATASETS_SERVICE_ACCOUNT            = google_service_account.datasets.email
+    GCP_DATASETS_WORKLOAD_IDENTITY_PROVIDER = google_iam_workload_identity_pool_provider.datasets.name
   }
 }
 
