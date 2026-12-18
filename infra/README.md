@@ -253,7 +253,7 @@ What keeps rule 2:
 
 Set `timing_names = true` to put `t-<region>.<domain>` on the services. Before you do:
 
-1. Verify the domain for the Google account that runs `tofu`: `gcloud domains verify miiror.com`. Search Console gives you a TXT record. The edge's DNS can't serve an arbitrary TXT record yet, so verify while the domain's DNS is still at the old host, or use the HTML file method.
+1. Verify the domain for the Google account that runs `tofu`: `gcloud domains verify miiror.com`. Search Console gives you a TXT record. The edge's DNS can't serve an arbitrary TXT record yet, so verify while the domain's DNS is still at the old host. After that it needs a change to `edge/dns` first.
 2. Check the organisation lets a service switch its caller check off (`constraints/run.managed.requireInvokerIam` not enforced).
 
 Then `tofu apply`, and run the startup script again on the VM so the edge gets `TIMING_HOSTS` (see "Day to day"). The edge's DNS answers each name with a CNAME to `ghs.googlehosted.com` and its policy lets the page call them. Google's certificate for a new name takes from 15 minutes to a day.
