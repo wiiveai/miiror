@@ -106,11 +106,18 @@ fail() {
   failures=$((failures + 1))
 }
 
+# A run that hangs fails by name. macOS has no timeout, so it runs without.
+limit=(env)
+if command -v timeout >/dev/null; then
+  limit=(timeout 120)
+fi
+
 # put <args>: runs the script with a clean request log and sets $status.
 put() {
   : >"$work/requests"
   status=0
-  bash "$script" "$@" >"$work/out.log" 2>&1 || status=$?
+  "${limit[@]}" bash "$script" "$@" >"$work/out.log" 2>&1 || status=$?
+  [[ $status -ne 124 ]] || fail "gcs-put.sh $* did not end in 120 s: $(cat "$work/out.log")"
 }
 
 # field <line number> <key>: one value from the request log.
@@ -279,6 +286,12 @@ put --sync "$work/snap" "gs://fake-assets/datasets/trackers/"
 [[ $status -eq 0 ]] || fail "a sync with one 503 must pass, got $status: $(cat "$work/out.log")"
 [[ "$(paths POST | wc -l | tr -d ' ')" -eq 4 ]] || fail "one 503 in a sync is 4 uploads for 3 files"
 [[ "$(paths DELETE | wc -l | tr -d ' ')" -eq 1 ]] || fail "the sync after a retry must still delete the old object"
+
+printf '503\n503\n503\n503\n' >"$work/plan"
+GCS_PUT_RETRIES=1 GCS_PUT_PARALLEL=1 put --sync "$work/snap" "gs://fake-assets/datasets/trackers/"
+[[ $status -eq 1 && -z "$(paths GET)$(paths DELETE)" ]] || fail "a lasting 503 in a sync must fail after the retries and delete nothing, got $status"
+[[ "$(paths POST | wc -l | tr -d ' ')" -eq 6 ]] || fail "3 files with 1 retry and a lasting 503 are 6 uploads, got $(paths POST | wc -l)"
+rm -f "$work/plan"
 
 # 16. A refused list deletes nothing, and a refused delete fails the sync.
 printf '200\n200\n200\n403\n' >"$work/plan"

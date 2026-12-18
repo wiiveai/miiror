@@ -69,6 +69,7 @@ if [[ "$mode" == sync ]]; then
     echo "gcs-put: $file is not a folder" >&2
     exit 66
   fi
+  file="$(cd "$file" && pwd)"
 else
   [[ "$object" != */ ]] || usage
   # curl reads "-" and "." as stdin, which holds the token.
@@ -134,21 +135,50 @@ api() {
       --output "$body" --write-out '%{http_code}' "$@"
 }
 
-# batch <entries> <results> <curl arguments>: many requests from one curl,
-# $parallel at a time, each retried on a 5xx. <entries> holds the url and
-# output lines of a curl config, <results> gets one "<status> <url>" line per
-# request. The urls hold object names and never the token.
+# batch <list> <ok statuses> <curl arguments>: many requests from one curl,
+# $parallel at a time. <list> holds one "<file or ->|<url>" line per request.
+# A request that ends in a 5xx, 408, 429 or no answer goes into the next
+# round, up to $retries rounds: curl's own --retry is not used here, because
+# with --parallel it waits for ever on some versions. Sets $failed to the
+# number of requests that never passed and shows the first 10 of them. The
+# urls hold object names and never the token.
 batch() {
-  local entries="$1" results="$2"
+  local list="$1" ok="$2" round=0 rel url
   shift 2
-  {
-    printf 'header = "Authorization: Bearer %s"\n' "$token"
-    cat "$entries"
-  } | curl --config - --silent --show-error --globoff "${proto[@]}" \
-    --parallel --parallel-max "$parallel" \
-    --retry "$retries" --retry-connrefused --retry-max-time 600 \
-    --connect-timeout 20 --max-time 1800 \
-    --write-out '%{http_code} %{url_effective}\n' "$@" >"$results" || true
+  cp "$list" "$work/pending"
+  : >"$work/hard"
+  while :; do
+    : >"$work/entries"
+    while IFS='|' read -r rel url; do
+      [[ "$rel" == - ]] || printf 'upload-file = "%s"\n' "$rel" >>"$work/entries"
+      printf 'url = "%s"\noutput = "/dev/null"\n' "$url" >>"$work/entries"
+    done <"$work/pending"
+    {
+      printf 'header = "Authorization: Bearer %s"\n' "$token"
+      cat "$work/entries"
+    } | curl --config - --silent --show-error --globoff "${proto[@]}" \
+      --parallel --parallel-max "$parallel" \
+      --connect-timeout 20 --max-time 1800 \
+      --write-out '%{http_code} %{urlnum}\n' "$@" >"$work/results" || true
+    : >"$work/again"
+    awk -v ok="^($ok)\$" -v again="$work/again" -v hard="$work/hard" '
+      NR == FNR { status[$2] = $1; next }
+      {
+        s = ((FNR - 1) in status) ? status[FNR - 1] : "000"
+        if (s ~ ok) next
+        if (s ~ /^(000|408|429|5[0-9][0-9])$/) print > again
+        else print "HTTP " s " " $0 >> hard
+      }' "$work/results" "$work/pending"
+    if [[ ! -s "$work/again" || -s "$work/hard" || $round -ge $retries ]]; then
+      break
+    fi
+    round=$((round + 1))
+    sleep "$((round < 5 ? 1 << (round - 1) : 30))"
+    cp "$work/again" "$work/pending"
+  done
+  sed 's/^/HTTP 5xx or no answer /' "$work/again" >>"$work/hard"
+  failed="$(wc -l <"$work/hard" | tr -d ' ')"
+  head -10 "$work/hard" | sed 's/|.*\/o[/?]/ /' >&2
 }
 
 # Shows what the API said. The response to these requests holds the object's
@@ -159,21 +189,8 @@ explain() {
   echo >&2
 }
 
-# refused <results> <statuses>: prints how many requests ended with a status
-# outside the list, and shows the first 10 of them.
-refused() {
-  local bad
-  bad="$(grep -Ev "^($2) " "$1" || true)"
-  [[ -n "$bad" ]] || {
-    echo 0
-    return
-  }
-  head -10 <<<"$bad" >&2
-  wc -l <<<"$bad" | tr -d ' '
-}
-
 sync() {
-  local folder="$1" names="$work/names" rel n=0 bad page url status stale
+  local folder="$1" names="$work/names" rel n=0 page url status stale
   (cd "$folder" && find . -type f | LC_ALL=C sort) >"$names"
   if [[ ! -s "$names" ]]; then
     echo "gcs-put: $folder holds no file" >&2
@@ -193,15 +210,14 @@ sync() {
     rel="${rel#./}"
     urlencode "$rel"
     printf '%s\n' "$name$encoded" >>"$work/local"
-    printf 'upload-file = "%s"\nurl = "%s"\noutput = "/dev/null"\n' \
-      "$rel" "$endpoint/upload/storage/v1/b/$bucket/o?uploadType=media&name=$name$encoded" >>"$work/uploads"
+    printf '%s|%s\n' "$rel" "$endpoint/upload/storage/v1/b/$bucket/o?uploadType=media&name=$name$encoded" >>"$work/uploads"
     n=$((n + 1))
   done <"$names"
-  (cd "$folder" && batch "$work/uploads" "$work/uploaded" --request POST \
-    --header "Content-Type: application/octet-stream" --header "Expect:")
-  bad="$(refused "$work/uploaded" 200)"
-  if [[ "$bad" != 0 || "$(wc -l <"$work/uploaded" | tr -d ' ')" != "$n" ]]; then
-    echo "gcs-put: $bad of $n uploads to gs://$bucket/$object failed, nothing was deleted" >&2
+  cd "$folder"
+  batch "$work/uploads" 200 --request POST \
+    --header "Content-Type: application/octet-stream" --header "Expect:"
+  if [[ "$failed" != 0 ]]; then
+    echo "gcs-put: $failed of $n uploads to gs://$bucket/$object failed, nothing was deleted" >&2
     exit 1
   fi
 
@@ -237,13 +253,10 @@ sync() {
     fi
   done <"$stale"
   if [[ -s "$stale" ]]; then
-    while IFS= read -r rel; do
-      printf 'url = "%s"\noutput = "/dev/null"\n' "$endpoint/storage/v1/b/$bucket/o/$rel" >>"$work/deletes"
-    done <"$stale"
-    batch "$work/deletes" "$work/deleted" --request DELETE
-    bad="$(refused "$work/deleted" '200|204|404')"
-    if [[ "$bad" != 0 || "$(wc -l <"$work/deleted" | tr -d ' ')" != "$(wc -l <"$stale" | tr -d ' ')" ]]; then
-      echo "gcs-put: $bad old objects under gs://$bucket/$object could not be deleted" >&2
+    sed "s|^|-\|$endpoint/storage/v1/b/$bucket/o/|" "$stale" >"$work/deletes"
+    batch "$work/deletes" '200|204|404' --request DELETE
+    if [[ "$failed" != 0 ]]; then
+      echo "gcs-put: $failed old objects under gs://$bucket/$object could not be deleted" >&2
       exit 1
     fi
   fi
