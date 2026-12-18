@@ -1,0 +1,12 @@
+# Written by the miiror startup script. The edge keeps its request log in one
+# file and prunes it itself (LOG_FILE, LOG_TTL_HOURS). The journal holds no
+# request lines, and this cap keeps everything else on the VM inside the same
+# TTL.
+[Journal]
+Storage=persistent
+MaxFileSec=1h
+MaxRetentionSec=${retention_hours}h
+ForwardToSyslog=no
+ForwardToConsole=no
+ForwardToKMsg=no
+ForwardToWall=no
