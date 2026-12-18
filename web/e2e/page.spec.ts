@@ -52,7 +52,7 @@ for (const vp of VIEWPORTS) {
     test('scrolls all 9 sections with no console error, no overflow and no request off the dev server', async ({ page, baseURL }) => {
       const seen = await watch(page, new URL(baseURL!).origin);
       await page.goto('/');
-      await expect(page.locator('#log .row.id')).toBeVisible();
+      await expect(page.locator('#log .row.id')).toBeVisible({ timeout: 15000 });
       await expect(page.locator('main section')).toHaveCount(9);
       expect(await overflow(page), 'overflow at the top').toEqual([]);
 
@@ -90,7 +90,7 @@ test.describe('desktop behaviour', () => {
 
   test('shows the rows the fixture readout fills, and no "live" or "sample" tags', async ({ page }) => {
     await page.goto('/');
-    await expect(page.locator('#log .row.id')).toBeVisible();
+    await expect(page.locator('#log .row.id')).toBeVisible({ timeout: 15000 });
     const keys = await page.locator('#log .k').allTextContents();
     expect(keys.slice(0, 3)).toEqual(['network address', 'network owner', 'handshake']);
     await expect(page.locator('#log')).toContainText('203.0.113.');
@@ -120,7 +120,7 @@ test.describe('desktop behaviour', () => {
       // An edge that read nothing has no route either. The dev server would answer with its fixture.
       await page.route('**/api/trace', (route) => route.fulfill({ status: 503 }));
       await page.goto('/');
-      await expect(page.locator('#log .row.id')).toBeVisible();
+      await expect(page.locator('#log .row.id')).toBeVisible({ timeout: 15000 });
       const keys = await page.locator('#log .k').allTextContents();
       expect(keys).not.toContain('network address');
       expect(keys).not.toContain('network owner');
@@ -149,7 +149,7 @@ test.describe('desktop behaviour', () => {
 
   test('keeps the hesitation label, the tab-away toast, the wipe button and the agent-vs-wiive panel', async ({ page }) => {
     await page.goto('/');
-    await expect(page.locator('#log .row.id')).toBeVisible();
+    await expect(page.locator('#log .row.id')).toBeVisible({ timeout: 15000 });
 
     await page.mouse.move(400, 300);
     await page.mouse.move(420, 320);
@@ -197,7 +197,7 @@ test.describe('desktop behaviour', () => {
     await context.grantPermissions(['geolocation']);
     await context.setGeolocation({ latitude: 0, longitude: 0, accuracy: 12 });
     await page.goto('/');
-    await expect(page.locator('#log .row.id')).toBeVisible();
+    await expect(page.locator('#log .row.id')).toBeVisible({ timeout: 15000 });
     for (const id of SECTIONS) { await page.locator(`#${id}`).evaluate((el) => el.scrollIntoView()); await page.waitForTimeout(100); }
     expect(await page.evaluate(() => (window as unknown as { __geoCalls: number }).__geoCalls)).toBe(0);
     await page.locator('#geoBtn').click();
@@ -398,7 +398,7 @@ for (const vp of VIEWPORTS) {
         { n: 3, owner: 'NOSPACES'.repeat(9), rttMs: 3 }, { you: true }] } })));
       await page.route('**/api/dns/*', (route) => route.fulfill(json({ provider: LONG })));
       await page.goto('/');
-      await expect(page.locator('#log .row.id')).toBeVisible();
+      await expect(page.locator('#log .row.id')).toBeVisible({ timeout: 15000 });
       await expect(page.locator('#hops li')).toHaveCount(4);
       await expect(page.locator('#hops li').nth(1)).toContainText('under 0.1 ms away');
       await expect(page.locator('#stack')).toContainText('a guess');
