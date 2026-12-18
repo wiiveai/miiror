@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/wiiveai/miiror/edge/counts"
+	"github.com/wiiveai/miiror/edge/geo"
 	"github.com/wiiveai/miiror/edge/peek"
 	"github.com/wiiveai/miiror/edge/readout"
 	"github.com/wiiveai/miiror/edge/reqlog"
@@ -36,8 +37,10 @@ const csp = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'u
 // line for each connection.
 func Handler(c Config, lg *reqlog.Log) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("/api/readout", readout.Handler{LogTTLHours: c.LogTTLHours, DNSToken: c.dnsToken(), TCP: c.TCP, Counts: c.Store})
-	mux.Handle("/api/trace", trace.New(nil)) // nil: owner and city wait for edge/geo
+	mux.Handle("/api/readout", readout.Handler{LogTTLHours: c.LogTTLHours, Geo: c.Geo, DNSToken: c.dnsToken(), TCP: c.TCP, Counts: c.Store})
+	// Owner and city of each hop come from the files edge/geo holds in
+	// memory. Locate asks nobody: no reverse DNS, no socket.
+	mux.Handle("/api/trace", trace.New(c.Geo.Locate))
 	c.Store.Register(mux)
 	mux.Handle("/api/", http.NotFoundHandler())
 	mux.Handle("/", static(c.StaticDir))
@@ -170,6 +173,8 @@ func Run(ctx context.Context, c Config) error {
 	}
 	defer sniff.Close()
 	c.TCP = sniff
+
+	c.Geo = geo.Open(c.GeoDir, c.ReverseDNS)
 
 	if err := c.startDNS(ctx, gate); err != nil {
 		return err
