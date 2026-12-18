@@ -1,0 +1,5 @@
+/* Licensed files. The deploy copies them into /fonts/. They're never committed. */
+@font-face{font-family:"Pearl Apercu";src:url(/fonts/ApercuPro-Regular.otf) format("opentype");font-weight:400;font-display:swap}
+@font-face{font-family:"Pearl Apercu";src:url(/fonts/ApercuPro-Medium.otf) format("opentype");font-weight:500;font-display:swap}
+@font-face{font-family:"Pearl Apercu";src:url(/fonts/ApercuPro-Bold.otf) format("opentype");font-weight:700;font-display:swap}
+@font-face{font-family:"Pearl Agrandir";src:url(/fonts/PPAgrandir-GrandHeavy.otf) format("opentype");font-weight:800;font-display:swap}

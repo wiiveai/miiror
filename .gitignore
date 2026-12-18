@@ -8,3 +8,5 @@ dist/
 .env*
 .terraform/
 *.tfstate*
+test-results/
+playwright-report/
