@@ -21,6 +21,10 @@ type path struct {
 	target netip.Addr
 	dest   int // 0: the target never answers
 	silent map[int]int
+	wall   int   // a router at this TTL refuses to pass probes on
+	fail   error // every Send fails with this
+
+	stray []netip.Addr // destinations other than the target
 
 	mu     sync.Mutex
 	sent   []int
@@ -40,7 +44,25 @@ func (p *path) Send(ttl int, msg []byte, dst netip.Addr) error {
 	defer p.mu.Unlock()
 	p.sent = append(p.sent, ttl)
 	if dst != p.target {
+		p.stray = append(p.stray, dst)
 		return errors.New("probe sent to another address")
+	}
+	if p.fail != nil {
+		return p.fail
+	}
+	if p.wall > 0 && ttl >= p.wall {
+		// Like a real router: "time exceeded" to the probe that dies
+		// there, "unreachable" to every probe that would go further.
+		typ := byte(v4Unreachable)
+		if ttl == p.wall {
+			typ = v4Exceeded
+			if p.silent[ttl] > 0 {
+				p.silent[ttl]--
+				return nil
+			}
+		}
+		p.in <- packet{quote4(typ, p.target, binary.BigEndian.Uint16(msg[4:]), binary.BigEndian.Uint16(msg[6:]), 0), router(p.wall)}
+		return nil
 	}
 	hop := ttl
 	if p.dest > 0 && ttl >= p.dest {
@@ -85,7 +107,18 @@ func run(t *testing.T, p *path, budget time.Duration) ([]Probe, time.Duration) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return probes, time.Since(start)
+	took := time.Since(start)
+	// Trace does not report a failed Send, so the target check is made
+	// here: no probe may have been addressed to anyone but the target.
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.stray) > 0 {
+		t.Fatalf("probes were sent to %v, want only %v", p.stray, p.target)
+	}
+	if len(p.sent) > 2*maxHops {
+		t.Errorf("sent %d probes, want at most %d", len(p.sent), 2*maxHops)
+	}
+	return probes, took
 }
 
 func ttls(probes []Probe) (out []int) {
@@ -168,6 +201,54 @@ func TestTraceOutOfTime(t *testing.T) {
 	}
 	if took > time.Second {
 		t.Errorf("took %v with a 300 ms budget", took)
+	}
+}
+
+// A router that answers "unreachable" answers every probe sent past it.
+// It is one hop, listed once, and nothing is listed after it.
+func TestTraceStopsAtARouterThatRefuses(t *testing.T) {
+	t.Parallel()
+	p := newPath("203.0.113.9", 0, nil)
+	p.wall = 4
+	probes, took := run(t, p, Budget)
+	if !equal(ttls(probes), []int{1, 2, 3, 4}) {
+		t.Fatalf("got %+v, want hops 1 to 4 and no more", probes)
+	}
+	for _, pr := range probes {
+		if pr.You || pr.Addr != router(pr.TTL) {
+			t.Errorf("hop %+v", pr)
+		}
+	}
+	if took >= Budget {
+		t.Errorf("took %v", took)
+	}
+
+	// The same when the probe that should die at that router was lost and
+	// only its refusals arrive: it is listed once, at the lowest TTL.
+	p = newPath("203.0.113.9", 0, map[int]int{4: 2})
+	p.wall = 4
+	probes, _ = run(t, p, Budget)
+	if !equal(ttls(probes), []int{1, 2, 3, 5}) || probes[3].Addr != router(4) {
+		t.Errorf("got %+v, want hops 1 to 3 and the refusing router once", probes)
+	}
+}
+
+// With no way out (no route, no IPv6 on the machine) the trace fails at
+// once. It does not wait out its budget and then answer with an empty
+// route as if the path had been silent.
+func TestTraceFailsWhenNothingCanBeSent(t *testing.T) {
+	t.Parallel()
+	p := newPath("203.0.113.9", 0, nil)
+	p.fail = errors.New("network is unreachable")
+	ctx, cancel := context.WithTimeout(context.Background(), Budget)
+	defer cancel()
+	start := time.Now()
+	probes, err := (&ICMP{open: func(bool) (packetConn, error) { return p, nil }}).Trace(ctx, p.target)
+	if err == nil || len(probes) != 0 {
+		t.Errorf("got %+v, %v, want an error and no hops", probes, err)
+	}
+	if d := time.Since(start); d > 500*time.Millisecond {
+		t.Errorf("took %v to notice", d)
 	}
 }
 

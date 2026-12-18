@@ -5,6 +5,19 @@
 //
 // A trace is rate limited (see Limiter), finishes inside Budget with the
 // hops it has, and is written to no log.
+//
+// The edge's rule is "no outbound request to a third-party service while
+// serving a visit". A trace sends packets, so this is how it keeps the rule:
+//
+//   - Every probe is addressed to the visitor's own address, the one their
+//     connection came from. No probe is addressed to anyone else. Routers
+//     on the way see it for the same reason they see the page being sent
+//     back: they carry the edge's traffic to that address.
+//   - A probe is an ICMP echo request with a fixed payload. It carries
+//     nothing the visitor sent and nothing the edge knows about them.
+//   - No service is asked about a hop. There is no reverse DNS and no whois
+//     lookup. Owner and city come from Locate, which must answer from a
+//     dataset on this machine (edge/geo) and must not use the network.
 package trace
 
 import (
@@ -97,7 +110,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var probes []Probe
 	// Only an address on the public internet is probed. A loopback or
 	// private caller (a local run) gets the "you" row and no probes.
-	if target.IsGlobalUnicast() && !target.IsPrivate() {
+	if public(target) {
 		release, wait := h.Limiter.Acquire(target)
 		if release == nil {
 			w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
@@ -149,6 +162,38 @@ func (h *Handler) route(target netip.Addr, probes []Probe) Route {
 	}
 	rt.Hops = append(rt.Hops, you)
 	return rt
+}
+
+// notPublic lists the IPv4 ranges that IsGlobalUnicast lets through but
+// that are not on the public internet: "this network", carrier-grade NAT
+// (100.64.0.0/10), protocol assignments, benchmarking and reserved space.
+// A connection from one of them came from inside the edge's own network.
+var notPublic = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+}
+
+// global is the IPv6 space that is routed on the public internet.
+var global = netip.MustParsePrefix("2000::/3")
+
+// public reports whether a may be probed: it is an address on the public
+// internet, not a loopback, link-local, private, shared or reserved one.
+func public(a netip.Addr) bool {
+	if !a.IsValid() || !a.IsGlobalUnicast() || a.IsPrivate() {
+		return false
+	}
+	if a.Is6() {
+		return global.Contains(a)
+	}
+	for _, p := range notPublic {
+		if p.Contains(a) {
+			return false
+		}
+	}
+	return true
 }
 
 func ms(d time.Duration) float64 {

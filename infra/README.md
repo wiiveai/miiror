@@ -92,7 +92,7 @@ The unit has `ProtectSystem=strict`, so the edge can write 2 folders and nothing
 
 ### What the edge doesn't do yet
 
-The edge in `edge/` listens on 443 and 80. It doesn't answer DNS on 53 or run a traceroute yet. The firewall rules for 53 and ICMP and the `CAP_NET_RAW` capability are here so those can ship without an infra change. Until the edge answers on 53, leave the domain's DNS where it is and skip step 7: see step 8.
+The edge in `edge/` listens on 443 and 80. It runs the traceroute for `GET /api/trace` with the ICMP firewall rules and the `CAP_NET_RAW` capability above, and needs nothing else for it: no setting, no port, no folder. It doesn't answer DNS on 53 yet. The firewall rules for 53 are here so that can ship without an infra change. Until the edge answers on 53, leave the domain's DNS where it is and skip step 7: see step 8.
 
 ## Manual steps
 

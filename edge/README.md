@@ -13,7 +13,7 @@ The Go service on the VM. It ends TLS itself, answers `GET /api/readout` and ser
 - Sends `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and a `Content-Security-Policy` on every response. The policy is `default-src 'self'` plus `data:` and `blob:` images and inline style attributes, which is what `web` uses. It names no other host.
 - Takes the visitor's address from the TCP connection only. `X-Forwarded-For` and headers like it are never read.
 - Drops a client that stalls: 10 seconds to finish the TLS handshake and the request headers, 30 seconds for a request, 60 for a response, 2 minutes idle.
-- Makes no outbound request while serving a visit, with one exception: `GET /api/trace` sends ICMP echo probes to the address that asked. The only other calls out are to the ACME server, from a background task that loads certificates before visitors can use them.
+- Makes no outbound request to a third-party service while serving a visit. `GET /api/trace` does send packets, and keeps the rule this way: every probe is an ICMP echo request addressed to the visitor's own address, it carries a fixed payload and nothing about the visitor, and no service is asked about a hop (no reverse DNS, no whois: owner and city come from a dataset on the VM). The only calls out to a service are to the ACME server, from a background task that loads certificates before visitors can use them.
 
 ## Layout
 
@@ -67,11 +67,11 @@ curl -k https://localhost:8443/api/readout
 
 Returns `{ v, ms, route }`, where `route` is described in `contract/readout.schema.json`. It has no setting and reads no environment name.
 
-- The target is the address of the TCP connection the request arrived on. No query parameter, header or body is read, so a request can't name another target. A loopback or private address is not probed.
+- The target is the address of the TCP connection the request arrived on. No query parameter, header or body is read, so a request can't name another target. An address that is not on the public internet (loopback, link-local, private, carrier-grade NAT `100.64.0.0/10`, reserved) is not probed.
 - One trace per address per 10 minutes (an IPv6 address counts as its /64) and 20 at once. Over either limit it returns 429 with `Retry-After`. The table of recent addresses is in memory only and an entry is dropped after 10 minutes. Traces are written to no log.
-- It sends one ICMP echo request per TTL, 20 ms apart, up to TTL 30, and one more to each TTL that stayed silent after 1 s. That is at most 60 small packets per trace. It stops when the visitor's address answers, and after 3.5 s it returns the hops it has.
+- It sends one ICMP echo request per TTL, 20 ms apart, up to TTL 30, and one more to each TTL that stayed silent after 1 s. That is at most 60 small packets per trace. It stops when the visitor's address answers, and after 3.5 s it returns the hops it has. A router that answers "unreachable" is listed once and nothing is listed past it.
 - Each hop has its masked address and round-trip time. Owner and city come from `edge/geo` through `trace.Locate`, which `server.go` passes as `nil` until that package is on main. The last hop is `you` and carries no address, owner or city.
-- It opens a raw ICMP socket per trace, which needs `CAP_NET_RAW`. Without it the endpoint returns 503. The firewall has to let ICMP "time exceeded", "destination unreachable" and "echo reply" (and their ICMPv6 forms) back in.
+- It opens a raw ICMP socket per trace, which needs `CAP_NET_RAW`. Without it, or when no probe can be sent at all (no route, no IPv6 on the machine), the endpoint returns 503 and the page hides the panel. The firewall has to let ICMP "time exceeded", "destination unreachable" and "echo reply" (and their ICMPv6 forms) back in.
 
 ## `tls.real` and `tls.match`
 

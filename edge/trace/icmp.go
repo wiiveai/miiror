@@ -2,10 +2,10 @@ package trace
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"net"
 	"net/netip"
-	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -25,8 +25,12 @@ var payload = []byte("miiror.com/trace")
 // apart instead of waiting for each answer. Routers on the path answer
 // "time exceeded" and the visitor's address answers the echo. It needs
 // CAP_NET_RAW and no other privilege.
+//
+// Every probe goes to the target and nowhere else: the address is fixed
+// when Trace is called and Send is never given another one. A probe
+// carries the fixed payload above and nothing about the visitor. Trace
+// resolves no name and calls no service.
 type ICMP struct {
-	id   atomic.Uint32
 	open func(v6 bool) (packetConn, error) // nil means a raw socket
 }
 
@@ -108,7 +112,11 @@ func (t *ICMP) Trace(ctx context.Context, target netip.Addr) ([]Probe, error) {
 		return nil, err
 	}
 	defer pc.Close()
-	id := uint16(t.id.Add(1))
+	// A random id for each trace, so someone off the path can't work out
+	// which id to put in a forged answer from the ones they were given.
+	var idb [2]byte
+	rand.Read(idb[:])
+	id := binary.BigEndian.Uint16(idb[:])
 
 	// The reader ends when pc is closed on return.
 	replies := make(chan reply, 4*maxHops)
@@ -136,8 +144,10 @@ func (t *ICMP) Trace(ctx context.Context, target netip.Addr) ([]Probe, error) {
 		dest     int       // TTL at which the visitor answered, 0 if not yet
 		destRTT  time.Duration
 		destAt   time.Time
+		wall     Probe // the lowest TTL answered with "unreachable", if any
 		queue    []uint16
 		retried  bool
+		sends    int
 		lastSeen = time.Now()
 	)
 	for ttl := 1; ttl <= maxHops; ttl++ {
@@ -167,7 +177,7 @@ loop:
 			break loop
 		case <-retry.C:
 			for ttl := 1; ttl <= horizon; ttl++ {
-				if _, ok := got[ttl]; !ok && ttl != dest {
+				if _, ok := got[ttl]; !ok && ttl != dest && ttl != wall.TTL {
 					queue = append(queue, 1<<8|uint16(ttl))
 				}
 			}
@@ -181,7 +191,17 @@ loop:
 					continue
 				}
 				sent[seq] = time.Now()
-				pc.Send(ttl, echo(v6, id, seq), target)
+				if err := pc.Send(ttl, echo(v6, id, seq), target); err != nil {
+					// No way out at all (no route, no IPv6, a local
+					// filter): say so now instead of waiting out the
+					// budget for answers to probes that never left.
+					if sends == 0 {
+						return nil, err
+					}
+					delete(sent, seq)
+				} else {
+					sends++
+				}
 				lastSeen = now
 				break
 			}
@@ -206,23 +226,42 @@ loop:
 				horizon = min(horizon, ttl)
 				continue
 			}
+			if r.kind == kindWall {
+				// The router that refuses one probe refuses every probe
+				// with a higher TTL too, so only the lowest TTL says
+				// where it is. The rest are the same router again.
+				if wall.TTL == 0 || ttl < wall.TTL {
+					wall = Probe{TTL: ttl, Addr: r.from, RTT: rtt}
+				}
+				horizon = min(horizon, ttl)
+				continue
+			}
 			if _, dup := got[ttl]; !dup {
 				got[ttl] = Probe{TTL: ttl, Addr: r.from, RTT: rtt}
-			}
-			if r.kind == kindWall {
-				horizon = min(horizon, ttl)
 			}
 		}
 	}
 
+	// Nothing past the visitor, and nothing past a router that refused to
+	// pass the probes on: an answer from out there is not a hop on the way.
+	last := maxHops
+	if dest > 0 {
+		last = dest - 1
+	} else if wall.TTL > 0 {
+		last = wall.TTL - 1
+	}
 	var out []Probe
-	for ttl := 1; ttl <= maxHops && (dest == 0 || ttl < dest); ttl++ {
+	for ttl := 1; ttl <= last; ttl++ {
 		if p, ok := got[ttl]; ok {
 			out = append(out, p)
 		}
 	}
-	if dest > 0 {
+	switch {
+	case dest > 0:
 		out = append(out, Probe{TTL: dest, RTT: destRTT, You: true})
+	case wall.TTL > 0 && (len(out) == 0 || out[len(out)-1].Addr != wall.Addr):
+		// Listed once, and not at all when it is the hop just listed.
+		out = append(out, wall)
 	}
 	return out, nil
 }
