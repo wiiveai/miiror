@@ -1,0 +1,148 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/wiiveai/miiror/edge/dns"
+)
+
+// DNSConfig is the authoritative DNS server's part of Config. The server
+// runs when DNS_A or DNS_AAAA is set.
+type DNSConfig struct {
+	Addr    string     // 53/udp and 53/tcp, DNS_ADDR
+	Zone    string     // DNS_ZONE
+	NS      []string   // DNS_NS, comma separated
+	A       netip.Addr // the VM's public IPv4 address, DNS_A
+	AAAA    netip.Addr // the VM's public IPv6 address, DNS_AAAA
+	CAA     []string   // DNS_CAA, comma separated
+	ASNFile string     // address-to-network table, ASN_FILE
+
+	srv *dns.Server
+}
+
+func list(s string) []string {
+	var out []string
+	for _, v := range strings.Split(s, ",") {
+		if v = strings.ToLower(strings.TrimSpace(v)); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func dnsFromEnv() (DNSConfig, error) {
+	d := DNSConfig{
+		Addr:    env("DNS_ADDR", ":53"),
+		Zone:    strings.ToLower(env("DNS_ZONE", "miiror.com")),
+		CAA:     list(env("DNS_CAA", "letsencrypt.org")),
+		ASNFile: os.Getenv("ASN_FILE"),
+	}
+	d.NS = list(env("DNS_NS", "ns1."+d.Zone+",ns2."+d.Zone))
+	var err error
+	if v := os.Getenv("DNS_A"); v != "" {
+		if d.A, err = netip.ParseAddr(v); err != nil || !d.A.Is4() {
+			return d, fmt.Errorf("DNS_A must be an IPv4 address")
+		}
+	}
+	if v := os.Getenv("DNS_AAAA"); v != "" {
+		if d.AAAA, err = netip.ParseAddr(v); err != nil || !d.AAAA.Is6() || d.AAAA.Is4In6() {
+			return d, fmt.Errorf("DNS_AAAA must be an IPv6 address")
+		}
+	}
+	return d, nil
+}
+
+// dnsToken is what the readout calls for a one-time label, or nil when the
+// DNS server is off and the readout should carry no dns field.
+func (c Config) dnsToken() func() string {
+	if c.DNS.srv == nil {
+		return nil
+	}
+	return c.DNS.srv.Token
+}
+
+// dnsHandler adds the DNS routes to the mux when the DNS server is on. It
+// returns the policy to send and the handler to serve. The policy grows by
+// one directive: the page may fetch its own one-time names under
+// d.<zone>, and nothing else.
+func (c Config) dnsHandler(mux *http.ServeMux) (policy string, h http.Handler) {
+	s := c.DNS.srv
+	if s == nil {
+		return csp, mux
+	}
+	mux.Handle("/api/dns/", s)
+	return csp + "; connect-src 'self' https://*" + s.ProbeSuffix(), s.Probe(mux)
+}
+
+// startDNS binds the DNS sockets and serves them until ctx ends. With an
+// ACME gate it also keeps the *.d.<zone> certificate.
+func (c *Config) startDNS(ctx context.Context, gate *certGate) error {
+	d := &c.DNS
+	if !d.A.IsValid() && !d.AAAA.IsValid() {
+		return nil
+	}
+	srv, err := dns.New(dns.Config{Zone: d.Zone, NS: d.NS, A: d.A, AAAA: d.AAAA, Hosts: c.ACMEHosts, CAA: d.CAA})
+	if err != nil {
+		return err
+	}
+	pc, err := net.ListenPacket("udp", d.Addr)
+	if err != nil {
+		return err
+	}
+	ln, err := net.Listen("tcp", d.Addr)
+	if err != nil {
+		pc.Close()
+		return err
+	}
+	d.srv = srv
+	go func() {
+		if err := srv.Serve(ctx, pc.(*net.UDPConn), ln); err != nil {
+			log.Printf("dns: %v", err)
+		}
+	}()
+	if d.ASNFile != "" {
+		go watchASN(ctx, srv, d.ASNFile)
+	}
+	if gate != nil {
+		w := &dns.Wildcard{Server: srv, DirectoryURL: c.ACMEDirectoryURL, Email: c.ACMEEmail, CacheDir: c.ACMECacheDir}
+		gate.extra = w.Certificate
+		go w.Run(ctx)
+	}
+	log.Printf("dns for %s listening on %s (udp and tcp)", d.Zone, d.Addr)
+	return nil
+}
+
+// watchASN loads the network table and loads it again when the file
+// changes, so the job that refreshes it needs no restart.
+func watchASN(ctx context.Context, srv *dns.Server, path string) {
+	var loaded time.Time
+	for {
+		if st, err := os.Stat(path); err != nil {
+			log.Printf("dns: network table: %v", err)
+		} else if !st.ModTime().Equal(loaded) {
+			if f, err := os.Open(path); err == nil {
+				t, err := dns.LoadASNTable(f)
+				f.Close()
+				if err != nil {
+					log.Printf("dns: network table: %v", err)
+				} else {
+					srv.SetLookup(t)
+					loaded = st.ModTime()
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(10 * time.Minute):
+		}
+	}
+}

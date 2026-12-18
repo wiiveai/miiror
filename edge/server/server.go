@@ -32,9 +32,10 @@ const csp = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'u
 // line for each connection.
 func Handler(c Config, lg *reqlog.Log) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("/api/readout", readout.Handler{LogTTLHours: c.LogTTLHours})
+	mux.Handle("/api/readout", readout.Handler{LogTTLHours: c.LogTTLHours, DNSToken: c.dnsToken()})
 	mux.Handle("/api/", http.NotFoundHandler())
 	mux.Handle("/", static(c.StaticDir))
+	policy, next := c.dnsHandler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if info := peek.FromContext(r.Context()); info != nil && lg != nil && info.FirstUse() {
 			addr, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -47,8 +48,8 @@ func Handler(c Config, lg *reqlog.Log) http.Handler {
 		h.Set("Strict-Transport-Security", "max-age=63072000")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Content-Security-Policy", csp)
-		mux.ServeHTTP(w, r)
+		h.Set("Content-Security-Policy", policy)
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -135,6 +136,9 @@ func Run(ctx context.Context, c Config) error {
 		return err
 	}
 
+	if err := c.startDNS(ctx, gate); err != nil {
+		return err
+	}
 	https := HTTPS(Handler(c, lg))
 	var redirect *http.Server
 	if gate != nil {

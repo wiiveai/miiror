@@ -22,7 +22,7 @@ import (
 )
 
 // Readout mirrors the contract. Fields the edge can't fill yet (geo,
-// network, anonymizer, tcp, dns, tls.library) are not declared, so they
+// network, anonymizer, tcp, tls.library) are not declared, so they
 // can't be sent by accident.
 type Readout struct {
 	V           int      `json:"v"`
@@ -31,6 +31,7 @@ type Readout struct {
 	TLS         *TLS     `json:"tls,omitempty"`
 	H2          *H2      `json:"h2,omitempty"`
 	Headers     *Headers `json:"headers,omitempty"`
+	DNS         *DNS     `json:"dns,omitempty"`
 	LogTTLHours int      `json:"logTtlHours"`
 }
 
@@ -44,6 +45,12 @@ type TLS struct {
 	Claimed string `json:"claimed,omitempty"`
 	Real    string `json:"real,omitempty"`
 	Match   *bool  `json:"match,omitempty"`
+}
+
+// DNS carries the one-time label. The provider is not known yet when the
+// readout is built: the page asks GET /api/dns/<token> for it.
+type DNS struct {
+	Token string `json:"token"`
 }
 
 type H2 struct {
@@ -62,6 +69,7 @@ type Headers struct {
 // Handler answers GET /api/readout.
 type Handler struct {
 	LogTTLHours int
+	DNSToken    func() string // makes a one-time DNS label, nil when the edge runs no DNS
 }
 
 func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -73,6 +81,9 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	out := Build(r, peek.FromContext(r.Context()))
 	out.LogTTLHours = h.LogTTLHours
+	if h.DNSToken != nil {
+		out.DNS = &DNS{Token: h.DNSToken()}
+	}
 	out.Ms = float64(time.Since(start).Microseconds()) / 1000
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
