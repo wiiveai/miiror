@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/wiiveai/miiror/edge/dns"
+	"github.com/wiiveai/miiror/edge/geo"
 )
 
 // DNSConfig is the authoritative DNS server's part of Config. The server
@@ -23,7 +24,7 @@ type DNSConfig struct {
 	A       netip.Addr // the VM's public IPv4 address, DNS_A
 	AAAA    netip.Addr // the VM's public IPv6 address, DNS_AAAA
 	CAA     []string   // DNS_CAA, comma separated
-	ASNFile string     // address-to-network table, ASN_FILE
+	ASNFile string     // address-to-network table, ASN_FILE. Only read when GEO_DIR has no ASN database
 
 	srv *dns.Server
 }
@@ -108,15 +109,36 @@ func (c *Config) startDNS(ctx context.Context, gate *certGate) error {
 			log.Printf("dns: %v", err)
 		}
 	}()
-	if d.ASNFile != "" {
-		go watchASN(ctx, srv, d.ASNFile)
-	}
+	c.networkTable(ctx, srv)
 	if gate != nil {
 		w := &dns.Wildcard{Server: srv, DirectoryURL: c.ACMEDirectoryURL, Email: c.ACMEEmail, CacheDir: c.ACMECacheDir}
 		gate.extra = w.Certificate
 		go w.Run(ctx)
 	}
 	log.Printf("dns for %s listening on %s (udp and tcp)", d.Zone, d.Addr)
+	return nil
+}
+
+// The ASN database edge/geo holds is the DNS server's network table too.
+var _ dns.ASNLookup = (*geo.DB)(nil)
+
+// networkTable gives the DNS server the table it names a resolver's
+// provider from, and returns it. There is one for the whole edge: the ASN
+// database edge/geo has already loaded from GEO_DIR, so the readout, the
+// trace and the provider line can't disagree and one job refreshes all 3.
+// ASN_FILE is only for a run with no ASN database in GEO_DIR. It is loaded
+// in the background, and nil is returned.
+func (c *Config) networkTable(ctx context.Context, srv *dns.Server) dns.ASNLookup {
+	if c.Geo.HasASN() {
+		srv.SetLookup(c.Geo)
+		if c.DNS.ASNFile != "" {
+			log.Printf("dns: ASN_FILE is not read, the provider is named from the ASN database in GEO_DIR")
+		}
+		return c.Geo
+	}
+	if c.DNS.ASNFile != "" {
+		go watchASN(ctx, srv, c.DNS.ASNFile)
+	}
 	return nil
 }
 

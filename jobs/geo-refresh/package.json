@@ -1,0 +1,14 @@
+{
+  "name": "@miiror/jobs-geo-refresh",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "refresh": "node refresh.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "mmdb-lib": "3.0.5"
+  }
+}

@@ -117,7 +117,11 @@ deploy "../../etc-1-1" "$(printf '%064x' 1)" "$(printf '%064x' 1)"
 [[ $status -eq 64 ]] || fail "a release id with a path in it must exit 64, got $status"
 [[ "$(restarts)" -eq 0 ]] || fail "bad arguments must not restart the edge"
 
-# 2. The first good release goes live.
+# 2. The first good release goes live. The geo files jobs/geo-refresh makes
+#    reach the folder GEO_DIR names, readable by the edge's own user.
+mkdir -p "$FAKE_BUCKET/datasets/geo"
+echo "192.0.2.77" >"$FAKE_BUCKET/datasets/geo/tor.txt"
+chmod 0600 "$FAKE_BUCKET/datasets/geo/tor.txt"
 publish good
 first="$id"
 deploy "$id" "$edge_sum" "$web_sum"
@@ -125,6 +129,9 @@ deploy "$id" "$edge_sum" "$web_sum"
 [[ "$(live)" == "$first" ]] || fail "current must point at the first release"
 [[ -f "$MIIROR_ROOT/current/web/index.html" ]] || fail "the web build must be unpacked"
 [[ "$(restarts)" -eq 1 ]] || fail "first deploy must restart the edge once"
+[[ "$(cat "$MIIROR_ROOT/datasets/geo/tor.txt" 2>/dev/null)" == "192.0.2.77" ]] || fail "datasets/geo must be copied to the folder GEO_DIR names"
+[[ "$(stat -c %A "$MIIROR_ROOT/datasets/geo/tor.txt")" == -rw-r--r-- ]] || fail "the geo files must be readable by the miiror user and writable by root only"
+grep -q '^GEO_DIR=/opt/miiror/datasets/geo$' "$(dirname "$script")/startup.sh.tftpl" || fail "GEO_DIR must name the folder the deploy fills"
 
 # 3. A file that doesn't match its hash is not installed, and the edge that is
 #    live is not restarted.
