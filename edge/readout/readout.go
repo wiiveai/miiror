@@ -18,14 +18,14 @@ import (
 	"time"
 
 	"github.com/wiiveai/miiror/edge/counts"
+	"github.com/wiiveai/miiror/edge/geo"
 	"github.com/wiiveai/miiror/edge/ja4"
 	"github.com/wiiveai/miiror/edge/peek"
 	"github.com/wiiveai/miiror/edge/tcpfp"
 )
 
-// Readout mirrors the contract. Fields the edge can't fill yet (geo,
-// network, anonymizer, tls.library) are not declared, so they
-// can't be sent by accident.
+// Readout mirrors the contract. Fields the edge can't fill yet
+// (tls.library) are not declared, so they can't be sent by accident.
 type Readout struct {
 	V           int      `json:"v"`
 	Ms          float64  `json:"ms"`
@@ -36,8 +36,12 @@ type Readout struct {
 	DNS         *DNS     `json:"dns,omitempty"`
 	LogTTLHours int      `json:"logTtlHours"`
 
-	TCP    *tcpfp.Readout `json:"tcp,omitempty"`
-	Rarity *counts.Salt   `json:"rarity,omitempty"`
+	// From edge/geo, filled in geo.go.
+	Geo        *Geo           `json:"geo,omitempty"`
+	Network    *Network       `json:"network,omitempty"`
+	Anonymizer *Anonymizer    `json:"anonymizer,omitempty"`
+	TCP        *tcpfp.Readout `json:"tcp,omitempty"`
+	Rarity     *counts.Salt   `json:"rarity,omitempty"`
 }
 
 type IP struct {
@@ -74,6 +78,7 @@ type Headers struct {
 // Handler answers GET /api/readout.
 type Handler struct {
 	LogTTLHours int
+	Geo         *geo.DB       // nil: no geo, network or anonymizer
 	DNSToken    func() string // makes a one-time DNS label, nil when the edge runs no DNS
 
 	// TCP is nil when the edge may not capture packets: tcp is then left out.
@@ -90,6 +95,7 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	start := time.Now()
 	out := Build(r, peek.FromContext(r.Context()))
+	h.lookup(r, out)
 	out.LogTTLHours = h.LogTTLHours
 	out.TCP = h.TCP.Lookup(r.RemoteAddr)
 	if h.DNSToken != nil {

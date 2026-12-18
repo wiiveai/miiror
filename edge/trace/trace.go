@@ -81,7 +81,7 @@ type Hop struct {
 type Handler struct {
 	Tracer  Tracer
 	Limiter *Limiter
-	Locate  Locate        // nil until edge/geo is wired in
+	Locate  Locate        // edge/geo's local lookup. nil: no owner or city
 	Budget  time.Duration // 0 means Budget
 }
 

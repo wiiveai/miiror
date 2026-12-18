@@ -1,0 +1,37 @@
+{
+  "databases": {
+    "licence": "CC BY 4.0",
+    "credit": "IP Geolocation by DB-IP",
+    "creditUrl": "https://db-ip.com",
+    "maxBytes": 1073741824,
+    "files": [
+      { "file": "dbip-city-lite.mmdb", "url": "https://download.db-ip.com/free/dbip-city-lite-{month}.mmdb.gz", "type": "DBIP-City", "minNodes": 1000000 },
+      { "file": "dbip-asn-lite.mmdb", "url": "https://download.db-ip.com/free/dbip-asn-lite-{month}.mmdb.gz", "type": "DBIP-ASN", "minNodes": 100000 }
+    ]
+  },
+  "lists": [
+    {
+      "file": "tor.txt",
+      "sources": [
+        { "name": "Tor Project bulk exit list", "url": "https://check.torproject.org/torbulkexitlist", "format": "lines", "min": 300,
+          "terms": "Published by the Tor Project so that sites can tell which addresses are exits." }
+      ]
+    },
+    {
+      "file": "proxy.txt",
+      "sources": [
+        { "name": "Apple iCloud Private Relay egress ranges", "url": "https://mask-api.icloud.com/egress-ip-ranges.csv", "format": "lines", "min": 10000,
+          "terms": "Published by Apple so that sites can recognise Private Relay." }
+      ]
+    },
+    {
+      "file": "datacenter.txt",
+      "sources": [
+        { "name": "AWS address ranges", "url": "https://ip-ranges.amazonaws.com/ip-ranges.json", "format": "json", "keys": ["ip_prefix", "ipv6_prefix"], "min": 1000,
+          "terms": "Published by Amazon Web Services." },
+        { "name": "Google Cloud address ranges", "url": "https://www.gstatic.com/ipranges/cloud.json", "format": "json", "keys": ["ipv4Prefix", "ipv6Prefix"], "min": 300,
+          "terms": "Published by Google." }
+      ]
+    }
+  ]
+}
