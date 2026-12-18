@@ -210,8 +210,8 @@ test('the workflow uploads to the folder the VM copies GEO_DIR from, and only th
   const yml = await readFile(join(root, '.github/workflows/geo-refresh.yml'), 'utf8');
   const deploy = await readFile(join(root, 'infra/files/miiror-deploy.sh'), 'utf8');
   const startup = await readFile(join(root, 'infra/files/startup.sh.tftpl'), 'utf8');
-  // miiror-deploy copies datasets/ in the bucket to <root>/datasets, and the edge reads <root>/datasets/geo.
-  assert.match(deploy, /rsync .*"\$src\/datasets" "\$root\/datasets"/);
+  // miiror-deploy copies datasets/geo/ in the bucket to <root>/datasets/geo, which is where the edge reads.
+  assert.match(deploy, /rsync .*"\$src\/datasets\/geo" "\$root\/datasets\/geo"/);
   assert.match(startup, /^GEO_DIR=\/opt\/miiror\/datasets\/geo$/m);
   const dests = [...yml.matchAll(/gs:\/\/\$BUCKET\/(\S+?)\/\$f/g)].map(m => m[1]);
   assert.ok(dests.length >= 1);
@@ -226,7 +226,13 @@ test('the workflow uploads to the folder the VM copies GEO_DIR from, and only th
   assert.ok(upload, 'an upload job');
   assert.doesNotMatch(build, /id-token/);
   assert.match(upload, /id-token: write/);
-  assert.doesNotMatch(upload, /pnpm|node |checkout/);
+  // It runs none of the repo's packages. The one file it takes from the repo is the upload script.
+  assert.doesNotMatch(upload, /pnpm|node /);
+  assert.equal([...upload.matchAll(/actions\/checkout@/g)].length, 1);
+  assert.match(upload, /sparse-checkout: tools\/gcs-put\.sh\n\s+sparse-checkout-cone-mode: false/);
+  // The datasets account can't read objects, so nothing here may read the destination first.
+  assert.doesNotMatch(yml.split('\n').filter(l => !/^\s*#/.test(l)).join('\n'), /gcloud storage|gsutil/);
+  assert.match(upload, /tools\/gcs-put\.sh" --replace "\$f" "gs:\/\/\$BUCKET\/datasets\/geo\/\$f"/);
   assert.match(upload, /sha256sum --check/);
 });
 

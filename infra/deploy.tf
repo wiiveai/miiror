@@ -49,8 +49,8 @@ resource "google_service_account_iam_member" "github_is_deploy" {
 }
 
 # The trackers workflow uploads the weekly snapshot behind section 05. It has
-# its own account, which can't deploy, can't reach the VM and can't read or
-# write anything in the bucket outside datasets/trackers/.
+# its own account, which can't deploy, can't reach the VM, can't read an
+# object and can't write anything in the bucket outside datasets/trackers/.
 resource "google_service_account" "trackers" {
   account_id   = "miiror-trackers"
   display_name = "miiror tracker snapshot from GitHub Actions"
@@ -64,12 +64,25 @@ resource "google_service_account_iam_member" "github_is_trackers" {
   member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.workflow_ref/${local.trackers_workflow_ref}"
 }
 
-# A snapshot replaces the one before it, file by file, so this account can
-# create, replace, delete and list objects, under datasets/trackers/ only. A
-# list call has no object name: it is matched on the prefix it asks for.
+# A snapshot replaces the one before it, file by file, and a site that left
+# the dataset loses its file. tools/gcs-put.sh --sync does that with 3 calls:
+# create, list and delete. Writing over an object needs delete as well as
+# create. roles/storage.objectUser would add get and update, which nothing
+# here uses.
+resource "google_project_iam_custom_role" "trackers_writer" {
+  role_id     = "miirorTrackersWriter"
+  title       = "miiror trackers writer"
+  description = "Lets the trackers workflow write, replace, list and delete the files under datasets/trackers/."
+  permissions = ["storage.objects.create", "storage.objects.delete", "storage.objects.list"]
+
+  depends_on = [google_project_service.enabled]
+}
+
+# Under datasets/trackers/ only. A list call has no object name: it is matched
+# on the prefix it asks for, closing "/" included.
 resource "google_storage_bucket_iam_member" "trackers_writes_snapshot" {
   bucket = google_storage_bucket.assets.name
-  role   = "roles/storage.objectUser"
+  role   = google_project_iam_custom_role.trackers_writer.id
   member = google_service_account.trackers.member
 
   condition {
@@ -82,7 +95,7 @@ resource "google_storage_bucket_iam_member" "trackers_writes_snapshot" {
 }
 
 # Upload: new objects under releases/ only. It cannot read the fonts or change
-# a dataset.
+# a dataset, and it cannot read back or replace a release it wrote.
 resource "google_storage_bucket_iam_member" "deploy_writes_releases" {
   bucket = google_storage_bucket.assets.name
   role   = "roles/storage.objectCreator"
@@ -117,7 +130,13 @@ resource "google_service_account_iam_member" "deploy_uses_edge" {
   member             = google_service_account.deploy.member
 }
 
-# gcloud compute ssh reads the project's metadata before it connects.
+# gcloud compute ssh reads the project's metadata before it connects, and a
+# grant on the VM can't carry a project permission, so this one is on the
+# project. The rest of what it calls is covered above: compute.instances.get
+# comes with osAdminLogin on the VM, the zone is passed with --zone so no
+# compute.zones.get, and the VM has enable-oslogin set, so the key goes to the
+# deploy account's own OS Login profile and no compute.instances.setMetadata
+# or compute.projects.setCommonInstanceMetadata is asked for.
 resource "google_project_iam_custom_role" "deploy_lookup" {
   role_id     = "miirorDeployLookup"
   title       = "miiror deploy lookup"

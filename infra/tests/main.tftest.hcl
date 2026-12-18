@@ -174,8 +174,8 @@ run "bucket_and_identity" {
 
   # The trackers workflow replaces the snapshot and touches nothing else.
   assert {
-    condition     = google_storage_bucket_iam_member.trackers_writes_snapshot.role == "roles/storage.objectUser"
-    error_message = "The trackers account may create, replace, delete and list objects, and nothing more."
+    condition     = google_project_iam_custom_role.trackers_writer.permissions == toset(["storage.objects.create", "storage.objects.delete", "storage.objects.list"])
+    error_message = "The trackers account may create, replace, delete and list objects, and nothing more: no read."
   }
 
   assert {

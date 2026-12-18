@@ -41,7 +41,7 @@ These are off because of rule 2 in `AGENTS.md`: the edge keeps request logs for 
 | Prefix | What | Who writes it |
 |---|---|---|
 | `fonts/` | the licensed font files. Never in this repo | the founder, by hand |
-| `datasets/` | the tracker snapshot under `datasets/trackers/`, and under `datasets/geo/` the files `edge/geo` reads: the DB-IP Lite city and ASN databases, the Tor, relay and datacenter lists, and `_meta.json` with the day and each file's SHA-256 | `jobs`. The trackers workflow uploads `datasets/trackers/` as `miiror-trackers`. The `upload` job of `.github/workflows/geo-refresh.yml` writes `datasets/geo/` every week as `miiror-datasets`, which can create and replace objects under that prefix and can't read, list or touch anything else |
+| `datasets/` | the tracker snapshot under `datasets/trackers/`, and under `datasets/geo/` the files `edge/geo` reads: the DB-IP Lite city and ASN databases, the Tor, relay and datacenter lists, and `_meta.json` with the day and each file's SHA-256 | `jobs`. The trackers workflow uploads `datasets/trackers/` as `miiror-trackers`, which can create, replace, delete and list objects under that prefix and can't read them. The `upload` job of `.github/workflows/geo-refresh.yml` writes `datasets/geo/` every week as `miiror-datasets`, which can create and replace objects under that prefix and can't read, list or touch anything else |
 | `releases/<release id>/` | `edge` and `web.tar.gz`. Deleted after 30 days | the deploy workflow |
 
 A release id is `<commit sha>-<run id>-<run attempt>`. Every attempt gets its own folder, because the deploy account can create objects but can't replace one.
@@ -52,7 +52,7 @@ A release id is `<commit sha>-<run id>-<run attempt>`. Every attempt gets its ow
 
 1. It builds `edge` (static, linux/amd64) and `web`.
 2. It gets a short-lived Google token through Workload Identity Federation. Only `.github/workflows/deploy.yml` of `wiiveai/miiror`, as it stands on `main`, can get one for the deploy account. There is no service account key.
-3. It takes the SHA-256 of both files and uploads them to `releases/<release id>/`. The deploy account can create objects there and nowhere else.
+3. It takes the SHA-256 of both files and uploads them to `releases/<release id>/` with `tools/gcs-put.sh`. The deploy account can create objects there and nowhere else, and can't read them. `gcloud storage cp` reads the destination before it writes and is refused with a 403, so no workflow uploads with it: `gcs-put.sh` sends one create request to the Cloud Storage JSON API.
 4. It runs `sudo miiror-deploy <release id> <edge sha256> <web sha256>` on the VM over SSH through IAP.
 
 On the VM, `miiror-deploy`:
@@ -69,7 +69,7 @@ Datasets live in `/opt/miiror/datasets`, shared by every release. A rollback doe
 
 Section 05 reads the snapshot `jobs/trackers` builds. It is data, not code, so it travels on its own:
 
-1. `.github/workflows/trackers.yml` builds it once a week and uploads it to `datasets/trackers/` in the bucket. The upload job runs no code from the repo. It gets a token for its own account, `miiror-trackers`, which only `.github/workflows/trackers.yml` on `main` can act as. That account can create, replace, delete and list objects under `datasets/trackers/` and nothing else: it can't deploy, can't reach the VM and can't read the fonts.
+1. `.github/workflows/trackers.yml` builds it once a week and uploads it to `datasets/trackers/` in the bucket. The upload job runs none of the repo's packages and one file from it, `tools/gcs-put.sh`. It gets a token for its own account, `miiror-trackers`, which only `.github/workflows/trackers.yml` on `main` can act as. That account can create, replace, delete and list objects under `datasets/trackers/` and nothing else: it can't read an object, can't deploy, can't reach the VM and can't read the fonts. `gcloud storage rsync` lists `datasets/trackers` with no closing `/` and is refused, so the job uploads with `tools/gcs-put.sh --sync`: one create per file, then a list of `datasets/trackers/` and one delete per object the snapshot no longer holds.
 2. The upload job writes `_sha256sums` beside the snapshot: one line per file, its SHA-256 and its name.
 3. On the VM, `miiror-trackers-sync` copies `datasets/trackers/` to a folder beside the live one and checks it against `_sha256sums`. It swaps the copy in only when every listed file is there with its hash, no other file is, and every name is one the edge serves. Anything else, such as a copy made halfway through an upload, exits 65 and the snapshot already on the VM stays. `miiror-deploy` runs it on every deploy, and a snapshot that fails the check does not stop the deploy. `miiror-trackers-sync.timer` runs it once a day, around 05:40 UTC, for the days between.
 4. The edge serves `/opt/miiror/datasets/trackers` at `/data/trackers/` (`TRACKERS_DIR`). It reads from disk on each request, so nothing restarts.
@@ -299,7 +299,7 @@ tofu fmt -check -recursive
 tofu init -backend=false
 tofu validate
 tofu test
-bash tests/static_checks.sh   # no load balancer or CDN, no IAM grant beyond the 9 listed, no logs (and Cloud Run's are dropped), no key, the unit keeps what the SYN capture needs
+bash tests/static_checks.sh   # no load balancer or CDN, no IAM grant beyond the 11 listed, no logs (and Cloud Run's are dropped), no key, the unit keeps what the SYN capture needs
 bash tests/deploy_test.sh     # miiror-deploy: hashes, health check, rollback
 bash tests/log_ttl_test.sh    # miiror-log-ttl: prunes while the edge is down
 bash tests/timing_nginx_test.sh  # the timing servers' nginx config, in a real nginx: 204, one origin, no cookie, no log
