@@ -23,13 +23,34 @@ The miiror.com client: Vite and TypeScript, no framework, nothing loaded from an
 | `src/share` | the share card and its 2 buttons |
 | `src/ui` | hud, rail, toast, hesitation label |
 | `src/readout` | the one request to `GET /api/readout`, checked against the contract |
+| `src/timing` | section 02, step 2: times the timing servers and narrows the circle. See "Region timing" |
 | `fixtures/readout.json` | what the dev server answers on `/api/readout` |
+| `fixtures/timings.json` | round-trip times from 5 cities, for the narrowing tests. Modelled for now, not recorded |
 
 ## The readout
 
 The page asks for `/api/readout` once. `src/readout/parse.ts` checks the answer against `contract/readout.schema.json` and drops any field that doesn't fit. A row that needs a missing field is hidden. With no edge at all, the page still runs on what the browser gives it.
 
 After a contract change, run `gen:readout`. A test fails until you do.
+
+## Region timing
+
+Section 02, step 2. When you reach the section, your browser times `GET /t` on each timing server (`infra/run.tf`). The requests are empty: no body, no query, no cookie, no referrer. The answer is an empty 204. The times stay in the tab.
+
+1. **Time.** 3 requests to each region, one after the other. The 1st pays for the DNS lookup and the handshake, so it's dropped. The smaller of the other 2 is kept, because delay only ever adds. A region whose 1st request fails, or that never answers with a 204, is skipped. The count on the page is the number that answered.
+2. **Bound.** Light in fibre covers about 200 km in a millisecond. A round trip of `t` ms is there and back, so the server is at most `t x 100` km away, plus 50 km because we know the region's town and not its building. That's a ceiling, not an estimate. The real distance is smaller, often much smaller.
+3. **Intersect.** You're inside every one of those discs, and inside the network circle from the location database. `narrow.ts` fills the smallest of them with 2,049 points, keeps the points that fit all the others, and draws the smallest circle around what's left, plus one grid step.
+4. **Show.** If that circle is smaller than the one on the page, the ring shrinks to it. If the timings rule nothing out, the page says so and the ring stays. If no point of the network circle fits the timings, the page says that too.
+
+A ceiling at the speed of light is loose. A 20 ms round trip only says "within 2,050 km". So against a city-level network circle the timings usually change nothing, and the page says so. They help when the network circle is country-sized, or when there isn't one.
+
+7 of the 9 regions are asked. Cloud Run can't give São Paulo or Sydney a `miiror.com` name (see `infra/README.md`), and the page only calls `miiror.com`. `regions.ts` marks them `mapped: false`.
+
+With reduced motion the list and the ring appear once, in their end state.
+
+In dev and preview the server stands in for the regions at `/t/<region>`, with made-up delays.
+
+`fixtures/timings.json` is modelled, because the servers didn't exist when it was written. Once they do, run `node scripts/record-timings.ts <city> <lat> <lon>` from a machine in each city and replace the entries.
 
 ## Fonts
 

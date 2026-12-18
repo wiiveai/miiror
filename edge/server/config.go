@@ -27,6 +27,7 @@ type Config struct {
 
 	// Certificates come from ACME for these hosts...
 	ACMEHosts        []string // ACME_HOSTS, comma separated
+	TimingHosts      []string // TIMING_HOSTS, comma separated, see timing.go
 	ACMEDirectoryURL string   // ACME_DIRECTORY_URL
 	ACMECacheDir     string   // ACME_CACHE_DIR
 	ACMEEmail        string   // ACME_EMAIL, optional
@@ -84,6 +85,9 @@ func FromEnv() (Config, error) {
 		return c, fmt.Errorf("set both TLS_CERT_FILE and TLS_KEY_FILE, or neither")
 	}
 	if c.DNS, err = dnsFromEnv(); err != nil {
+		return c, err
+	}
+	if c.TimingHosts, err = timingFromEnv(c.DNS.Zone); err != nil {
 		return c, err
 	}
 	if c.CertFile == "" && len(c.ACMEHosts) == 0 {

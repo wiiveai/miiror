@@ -71,6 +71,7 @@ All from the environment. These are the exact names the binary reads. It reads n
 | `DNS_NS` | `ns1.` and `ns2.` of the zone | comma-separated name servers. The first is the SOA's primary |
 | `DNS_CAA` | `letsencrypt.org` | comma-separated CAs allowed to issue. Change it with `ACME_DIRECTORY_URL` |
 | `ASN_FILE` | none | address-to-network table, the `ip2asn-combined.tsv` or `.tsv.gz` from iptoasn.com. Read at start and again when the file changes. Without it no provider is named |
+| `TIMING_HOSTS` | none | comma-separated names of the timing servers, each `t-<region>.<DNS_ZONE>`. The DNS server answers each with a CNAME to `ghs.googlehosted.com`, and the policy lets the page call them. Anything else in the list stops the edge from starting |
 
 Run it locally with a throwaway certificate:
 
@@ -134,6 +135,7 @@ What the zone answers once delegated:
 | Name | Records |
 |---|---|
 | `miiror.com` | SOA, NS (`DNS_NS`), CAA (`0 issue` for each of `DNS_CAA`), A (`DNS_A`), AAAA (`DNS_AAAA`) |
+| each name in `TIMING_HOSTS` | CNAME to `ghs.googlehosted.com`, whatever type is asked |
 | each name in `DNS_NS` and `ACME_HOSTS` | A, AAAA |
 | `<anything>.d.miiror.com` | A, AAAA |
 | `_acme-challenge.d.miiror.com` | TXT, only while the `*.d` certificate is being ordered |
@@ -141,7 +143,7 @@ What the zone answers once delegated:
 
 That is what ACME needs. The certificates for `ACME_HOSTS` are proved over TLS on 443 or HTTP on 80, which needs the A and AAAA records and a CAA answer. The `*.d.miiror.com` certificate is proved with the TXT record. The CA finds no CAA at `d.miiror.com` or `www`, climbs to the apex and finds its own name there.
 
-When the DNS server is on, the `Content-Security-Policy` gains `connect-src 'self' https://*.d.miiror.com` so the page can make the fetch in step 2.
+When the DNS server is on, the `Content-Security-Policy` gains `connect-src 'self' https://*.d.miiror.com` so the page can make the fetch in step 2. With `TIMING_HOSTS` set, the same directive also names each timing server, `https://t-<region>.miiror.com`, one by one. The page's browser times 3 empty requests to each (`web/src/timing`). No wildcard covers them, so a name that isn't in the list is refused by the browser.
 
 ## `tls.real` and `tls.match`
 
