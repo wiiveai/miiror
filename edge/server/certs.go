@@ -126,6 +126,13 @@ func tlsConfig(c Config) (*tls.Config, *certGate, error) {
 	cfg := &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		NextProtos: []string{"h2", "http/1.1"},
+		// No session tickets. A browser that holds one adds a pre_shared_key
+		// extension to its next hello, which changes tls.ja4, and the page
+		// hashes tls.ja4 into the device ID: the ID would differ between a
+		// first visit, a later visit and a private window. A ticket is also
+		// a way to recognise a returning browser, which this site must not
+		// hold. Every connection pays for a full handshake.
+		SessionTicketsDisabled: true,
 	}
 	if c.CertFile != "" {
 		cert, err := tls.LoadX509KeyPair(c.CertFile, c.KeyFile)
