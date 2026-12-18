@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { edgeCsp } from '../edge-headers';
-import { expectAllData, load, tour, watchErrors } from '../lib';
+import { expectAllData, load, overflow, SECTIONS, tour, watchErrors } from '../lib';
 
 // WII-6824: the built page works under the edge's Content-Security-Policy.
 // web/dist is served by e2e/serve-dist.ts with the policy read out of edge/server/server.go. Any violation fails the run.
@@ -76,4 +76,39 @@ for (const [name, init] of [
     expect(await violations(), 'Content-Security-Policy violations').toEqual([]);
     expect(errors).toEqual([]);
   });
+}
+
+// What ships, at both sizes the design is drawn for, each way the particle layer can run. Nothing is wider than the screen.
+const noWebGl = () => {
+  const real = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+    return /webgl/.test(type) ? null : (real as (...a: unknown[]) => unknown).call(this, type, ...rest);
+  } as typeof real;
+};
+for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  for (const [name, reduce, still] of [['WebGL', false, false], ['no WebGL', false, true], ['reduced motion', true, false], ['reduced motion and no WebGL', true, true]] as const) {
+    test.describe(`${vp.width} x ${vp.height}, ${name}`, () => {
+      test.use({ viewport: vp, contextOptions: { reducedMotion: reduce ? 'reduce' : 'no-preference' } });
+      test('every section fits the screen under the policy, with no violation and no error', async ({ page }) => {
+        const errors = watchErrors(page), violations = await watchCsp(page);
+        if (still) await page.addInitScript(noWebGl);
+        await load(page);
+        await expect(page.locator(still ? '#gl2d' : '#gl')).toBeVisible();
+        expect(await overflow(page), 'overflow at the top').toEqual([]);
+        for (const id of SECTIONS) {
+          await page.locator(`#${id}`).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+          await page.mouse.wheel(0, vp.height * .6);
+          await page.waitForTimeout(300);
+          expect(await overflow(page), `overflow in ${id}`).toEqual([]);
+        }
+        await page.locator('footer').scrollIntoViewIfNeeded();
+        await expect(page.locator('#logTtl')).toContainText('deleted within 24 hours');
+        await expect(page.locator('#stepNet')).toContainText("It's about 40 km wide.");
+        expect(await page.locator('#theirs li').count()).toBeGreaterThanOrEqual(8);
+        expect(await overflow(page), 'overflow in the footer').toEqual([]);
+        expect(await violations(), 'Content-Security-Policy violations').toEqual([]);
+        expect(errors).toEqual([]);
+      });
+    });
+  }
 }

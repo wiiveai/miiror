@@ -74,3 +74,15 @@ export async function settled(page: Page, clip: { x: number; y: number; width: n
   }, { timeout: 12_000, intervals: [0] }).toBe(true);
   return last;
 }
+
+/** Anything wider than the viewport: the page's own scroll width, and every laid-out box. */
+export const overflow = (page: Page): Promise<string[]> => page.evaluate(() => {
+  const vw = document.documentElement.clientWidth, wide: string[] = [];
+  if (document.documentElement.scrollWidth > vw) wide.push(`html scrollWidth ${document.documentElement.scrollWidth}`);
+  for (const el of document.querySelectorAll<HTMLElement>('body *')) {
+    const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    if (!r.width || !r.height || cs.visibility === 'hidden' || cs.opacity === '0') continue;
+    if (r.right > vw + 1 || r.left < -1) wide.push(`${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}.${el.className} ${Math.round(r.left)}..${Math.round(r.right)}`);
+  }
+  return wide;
+});
