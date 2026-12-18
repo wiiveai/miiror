@@ -26,14 +26,15 @@ import (
 // network, anonymizer, dns, tls.library) are not declared, so they
 // can't be sent by accident.
 type Readout struct {
-	V           int            `json:"v"`
-	Ms          float64        `json:"ms"`
-	IP          *IP            `json:"ip,omitempty"`
-	TLS         *TLS           `json:"tls,omitempty"`
-	H2          *H2            `json:"h2,omitempty"`
-	TCP         *tcpfp.Readout `json:"tcp,omitempty"`
-	Headers     *Headers       `json:"headers,omitempty"`
-	LogTTLHours int            `json:"logTtlHours"`
+	V           int      `json:"v"`
+	Ms          float64  `json:"ms"`
+	IP          *IP      `json:"ip,omitempty"`
+	TLS         *TLS     `json:"tls,omitempty"`
+	H2          *H2      `json:"h2,omitempty"`
+	Headers     *Headers `json:"headers,omitempty"`
+	LogTTLHours int      `json:"logTtlHours"`
+
+	TCP *tcpfp.Readout `json:"tcp,omitempty"`
 }
 
 type IP struct {
@@ -64,7 +65,9 @@ type Headers struct {
 // Handler answers GET /api/readout.
 type Handler struct {
 	LogTTLHours int
-	TCP         *tcpfp.Sniffer // nil when the edge may not capture packets: tcp is then left out
+
+	// TCP is nil when the edge may not capture packets: tcp is then left out.
+	TCP *tcpfp.Sniffer
 }
 
 func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {

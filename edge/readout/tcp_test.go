@@ -41,7 +41,7 @@ func TestTCPFitsContract(t *testing.T) {
 		tcp  *tcpfp.Readout
 		want string
 	}{
-		{&tcpfp.Readout{OS: tcpfp.Apple, Hops: hops(9), RTTMs: 38.5, DistanceKm: 2600}, `"tcp":{"os":"macOS or iOS","hops":9,"rttMs":38.5,"distanceKm":2600}`},
+		{&tcpfp.Readout{OS: tcpfp.Apple, Hops: hops(9), RTTMs: 38.5, DistanceKm: 2600}, `"tcp":{"os":"macOS or iOS","hops":9,"rttMs":38.5,"distanceKm":2600}}`},
 		{&tcpfp.Readout{OS: tcpfp.Linux, Hops: hops(0)}, `"tcp":{"os":"Linux","hops":0}`},
 		{&tcpfp.Readout{Hops: hops(12)}, `"tcp":{"hops":12}`},
 		{&tcpfp.Readout{RTTMs: 0.04, DistanceKm: 3}, `"tcp":{"rttMs":0.04,"distanceKm":3}`},
