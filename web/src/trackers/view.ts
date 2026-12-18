@@ -17,10 +17,13 @@ export function slots(n: number): { x: number; y: number }[] {
 
 export const place = (p: Place | undefined): string | null => (p ? [p.city, p.city ? p.region ?? p.countryName : p.countryName].filter(Boolean).join(', ') || null : null);
 
+/** A label the snapshot itself holds. A key such as "constructor" finds nothing, not something every object has. */
+const own = (map: Record<string, string>, key: string): string | undefined => (Object.hasOwn(map, key) ? map[key] : undefined);
+
 /** The first category the snapshot has a label for. */
-export const category = (c: Company, meta: Meta): string | null => c.categories.map((k) => meta.categories[k]).find(Boolean) ?? null;
+export const category = (c: Company, meta: Meta): string | null => c.categories.map((k) => own(meta.categories, k)).find(Boolean) ?? null;
 
 /** What the company collects, in the snapshot's own sentences. Empty when the dataset measured nothing. */
-export const collects = (c: Company, meta: Meta): string[] => c.collects.flatMap((k) => meta.signals[k] ?? []);
+export const collects = (c: Company, meta: Meta): string[] => c.collects.flatMap((k) => own(meta.signals, k) ?? []);
 
 export const percent = (share: number): string => (share > 0 && share < .01 ? 'under 1%' : `${Math.round(share * 100)}%`);

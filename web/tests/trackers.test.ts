@@ -80,6 +80,14 @@ describe('parse', () => {
     expect(category(adco, meta)).toBe('Ads');
     expect(category({ ...adco, categories: ['mystery'] }, meta)).toBeNull();
   });
+
+  it('finds a label only when the snapshot holds it, not for a name every object has', () => {
+    const [adco] = parseSite(fixture('ne/news.example.json'))!.companies;
+    for (const k of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      expect(collects({ ...adco, collects: [k] }, meta)).toEqual([]);
+      expect(category({ ...adco, categories: [k] }, meta)).toBeNull();
+    }
+  });
 });
 
 describe('view', () => {
