@@ -1,9 +1,15 @@
 package readout
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http/httptest"
+	"os"
 	"reflect"
+	"strconv"
 	"testing"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 const (
@@ -102,5 +108,56 @@ func TestNoHandshake(t *testing.T) {
 	}
 	if out.TLS.Claimed != "Firefox" {
 		t.Errorf("claimed = %q", out.TLS.Claimed)
+	}
+}
+
+// The dns field is in the readout only when the edge runs its DNS, holds
+// only the token, and fits the contract either way.
+func TestDNSTokenFitsTheContract(t *testing.T) {
+	sch, err := jsonschema.NewCompiler().Compile("../../contract/readout.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	token := func() string { n++; return "0123456789abcdef0123456789abcdef0123456" + strconv.Itoa(n) }
+	for _, h := range []Handler{{LogTTLHours: 24}, {LogTTLHours: 24, DNSToken: token}, {LogTTLHours: 24, DNSToken: token}} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/readout", nil))
+		doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(rec.Body.Bytes()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sch.Validate(doc); err != nil {
+			t.Fatalf("readout breaks the contract: %v\n%s", err, rec.Body)
+		}
+		got, has := doc.(map[string]any)["dns"]
+		if h.DNSToken == nil {
+			if has {
+				t.Errorf("dns sent with no DNS server: %s", rec.Body)
+			}
+			continue
+		}
+		want := map[string]any{"token": "0123456789abcdef0123456789abcdef0123456" + strconv.Itoa(n)}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("dns = %v, want %v", got, want)
+		}
+	}
+	if n != 2 {
+		t.Errorf("token made %d times for 2 readouts", n)
+	}
+	// The contract documents every dns field.
+	raw, _ := os.ReadFile("../../contract/readout.schema.json")
+	var s struct {
+		Properties struct {
+			DNS struct {
+				Properties map[string]struct{ Description string }
+			}
+		}
+	}
+	json.Unmarshal(raw, &s)
+	for _, f := range []string{"token", "provider", "resolverMasked"} {
+		if s.Properties.DNS.Properties[f].Description == "" {
+			t.Errorf("dns.%s has no description in the contract", f)
+		}
 	}
 }
