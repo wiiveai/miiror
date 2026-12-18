@@ -1,0 +1,141 @@
+name: deploy
+
+# Builds edge and web, uploads both to the private bucket under
+# releases/<commit sha>-<run id>-<run attempt>/, then has the VM install that
+# release and restart miiror-edge. The VM checks both files against hashes
+# taken here, and goes back to the release before if the new edge doesn't
+# answer on localhost. Google credentials are a short-lived token from Workload
+# Identity Federation. There is no service account key.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - edge/**
+      - web/**
+      - contract/**
+      - pnpm-lock.yaml
+      - .github/workflows/deploy.yml
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Skipped until infra is applied and the repository variables are set.
+    if: vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: edge/go.mod
+          cache-dependency-path: edge/go.sum
+
+      - name: Build edge
+        working-directory: edge
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: amd64
+        run: go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/out/edge" .
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      # corepack reads the pnpm version from packageManager in package.json.
+      - name: Build web
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+          pnpm --filter @miiror/web build
+          tar -czf out/web.tar.gz -C web/dist .
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: out/
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    # Only this job can ask for a Google token, and it runs no code from the
+    # repo or its dependencies. Like the rest of this file it uses GitHub's own
+    # actions only: the repo doesn't allow third-party ones.
+    permissions:
+      id-token: write
+    env:
+      # A new folder for every attempt. The deploy account can create objects
+      # but not replace them, so a re-run must not upload to the same names.
+      RELEASE_ID: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+      BUCKET: ${{ vars.GCP_BUCKET }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: out
+
+      # Workload Identity Federation with the runner's own gcloud. The file it
+      # writes is not a key: it tells gcloud to trade this job's GitHub OIDC
+      # token for a Google token that lasts 1 hour.
+      - name: Authenticate to Google Cloud
+        env:
+          PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          PROJECT: ${{ vars.GCP_PROJECT_ID }}
+        run: |
+          umask 077
+          gcloud iam workload-identity-pools create-cred-config "$PROVIDER" \
+            --service-account "$SERVICE_ACCOUNT" \
+            --credential-source-url "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https://iam.googleapis.com/${PROVIDER}" \
+            --credential-source-headers "Authorization=Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            --credential-source-type json \
+            --credential-source-field-name value \
+            --output-file "$RUNNER_TEMP/gcp-credentials.json"
+          gcloud auth login --cred-file "$RUNNER_TEMP/gcp-credentials.json" --quiet
+          gcloud config set project "$PROJECT"
+
+      # The hashes travel to the VM over SSH, not through the bucket, so a file
+      # changed in the bucket after this step is refused there.
+      - name: Hash and upload
+        id: release
+        run: |
+          test -s out/edge
+          test -s out/web.tar.gz
+          {
+            echo "edge_sha256=$(sha256sum out/edge | cut -d' ' -f1)"
+            echo "web_sha256=$(sha256sum out/web.tar.gz | cut -d' ' -f1)"
+          } >> "$GITHUB_OUTPUT"
+          gcloud storage cp out/edge "gs://$BUCKET/releases/$RELEASE_ID/edge"
+          gcloud storage cp out/web.tar.gz "gs://$BUCKET/releases/$RELEASE_ID/web.tar.gz"
+
+      # miiror-deploy prints status lines only: never the edge's request log
+      # and never a response body. It exits non-zero if the new release failed
+      # its health check, whether or not the rollback worked, so this job
+      # goes red.
+      - name: Install, restart and health-check miiror-edge
+        env:
+          PROJECT: ${{ vars.GCP_PROJECT_ID }}
+          ZONE: ${{ vars.GCP_ZONE }}
+          EDGE_SHA256: ${{ steps.release.outputs.edge_sha256 }}
+          WEB_SHA256: ${{ steps.release.outputs.web_sha256 }}
+        run: |
+          echo "release $RELEASE_ID edge $EDGE_SHA256 web $WEB_SHA256"
+          gcloud compute ssh miiror-edge \
+            --project "$PROJECT" \
+            --zone "$ZONE" \
+            --tunnel-through-iap \
+            --ssh-key-expire-after 10m \
+            --quiet \
+            --command "sudo /usr/local/bin/miiror-deploy $RELEASE_ID $EDGE_SHA256 $WEB_SHA256"

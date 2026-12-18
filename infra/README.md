@@ -1,3 +1,223 @@
 # infra
 
-See `AGENTS.md` at the repo root.
+OpenTofu for the miiror GCP project. miiror has its own project, apart from the one that holds the wiive database. See `AGENTS.md` at the repo root for the 9 rules.
+
+## What it makes
+
+| File | What |
+|---|---|
+| `network.tf` | one VPC, one dual-stack subnet, a static IPv4 and IPv6 address, firewall rules |
+| `vm.tf` | one e2-small Debian 12 VM, `miiror-edge`, and its startup script |
+| `storage.tf` | one private bucket, and the VM's service account that can read it and nothing else |
+| `deploy.tf` | Workload Identity Federation for GitHub Actions, and the deploy service account |
+| `timing.tf` | extra tiny VMs in other regions. None by default. See "Timing VMs" |
+| `files/` | the startup script, the systemd unit, the journal cap, `miiror-deploy` and `miiror-log-ttl` |
+| `tests/` | plan-time checks run with `tofu test`, and shell tests for the 2 scripts. None needs GCP credentials |
+
+Open ports, from anywhere, on IPv4 and IPv6: 80/tcp, 443/tcp, 53/udp, 53/tcp. SSH is 22/tcp from Google's IAP range only.
+
+ICMP is open too, from anywhere: `icmp` on IPv4 and IP protocol 58 (ICMPv6) on IPv6. The edge runs a traceroute back to you. Each router on the way answers a probe with an ICMP "time exceeded" packet, and those packets come from routers the VM never sent anything to, so GCP drops them unless a rule lets them in. Without the rule every hop times out. ICMP has no ports, and the rule opens nothing a program can listen on.
+
+There is no load balancer and no Cloud CDN, and there can't be. Either would end TLS before the edge and hide your handshake, which is one of the things the page shows you. CI fails if one is added.
+
+## What it keeps off
+
+These are off because of rule 2 in `AGENTS.md`: the edge keeps request logs for `logTtlHours` and nothing else.
+
+- No VPC flow logs and no firewall logs. Both would record visitor addresses outside the edge's log TTL.
+- No logging or monitoring agent on the VM, and the VM's service account couldn't write to Cloud Logging if there were one.
+- The edge keeps one request log, `/var/log/miiror/requests.log`, and deletes each line before it is `LOG_TTL_HOURS` old. That number is the `log_ttl_hours` variable (default 24).
+- The edge only prunes while it runs. `miiror-log-ttl.timer` covers the rest: every 10 minutes, if the edge is down, it drops the lines that are about to pass the TTL.
+- The edge writes no request lines to the journal. The startup script still caps the journal at `log_ttl_hours`, so nothing else on the VM outlives the TTL either.
+- `miiror-deploy` prints status lines only: never the request log, never a response body. No request log line reaches a GitHub Actions log.
+
+## The bucket
+
+`<project id>-assets`, private, with 3 prefixes:
+
+| Prefix | What | Who writes it |
+|---|---|---|
+| `fonts/` | the licensed font files. Never in this repo | the founder, by hand |
+| `datasets/` | the location database and the tracker snapshot | `jobs` |
+| `releases/<release id>/` | `edge` and `web.tar.gz`. Deleted after 30 days | the deploy workflow |
+
+A release id is `<commit sha>-<run id>-<run attempt>`. Every attempt gets its own folder, because the deploy account can create objects but can't replace one.
+
+## How a deploy works
+
+`.github/workflows/deploy.yml` runs on a push to `main` that touches `edge`, `web` or `contract`, or by hand.
+
+1. It builds `edge` (static, linux/amd64) and `web`.
+2. It gets a short-lived Google token through Workload Identity Federation. Only `.github/workflows/deploy.yml` of `wiiveai/miiror`, as it stands on `main`, can get one. There is no service account key.
+3. It takes the SHA-256 of both files and uploads them to `releases/<release id>/`. The deploy account can create objects there and nowhere else.
+4. It runs `sudo miiror-deploy <release id> <edge sha256> <web sha256>` on the VM over SSH through IAP.
+
+On the VM, `miiror-deploy`:
+
+1. Copies the 2 files from the bucket and checks them against the hashes. The hashes came over SSH, not through the bucket. On a mismatch it stops, and the live release is not touched.
+2. Unpacks the release, adds the fonts and the datasets, points `/opt/miiror/current` at it and restarts `miiror-edge`.
+3. Asks the new edge for a page on localhost, for up to 30 seconds: the unit is up, `http://127.0.0.1:80/` answers 301, and if a certificate for the domain is in the ACME cache, `https://<domain>/api/readout` on `127.0.0.1:443` answers 200. It has to pass twice in a row.
+4. If that fails, points `current` back at the release that was live before, restarts, checks again, and exits non-zero either way so the workflow goes red. A first deploy has nothing to go back to and is left in place.
+5. Keeps 3 releases on the VM: the live one, the one before, and 1 more.
+
+Datasets live in `/opt/miiror/datasets`, shared by every release. A rollback does not put old datasets back.
+
+The unit runs as the user `miiror`, not root, with `CAP_NET_RAW` and `CAP_NET_BIND_SERVICE` and no other capability.
+
+The workflow skips itself until the repository variables in step 5 below are set.
+
+### What the edge is given
+
+`/etc/miiror/edge.env` holds the names `edge/server/config.go` reads, and no others. A test fails if the two drift.
+
+| Variable | Value |
+|---|---|
+| `LISTEN_ADDR` | `:443` |
+| `REDIRECT_ADDR` | `:80`, the redirect and the ACME http-01 challenge |
+| `STATIC_DIR` | `/opt/miiror/current/web` |
+| `LOG_FILE` | `/var/log/miiror/requests.log` |
+| `LOG_TTL_HOURS` | the `log_ttl_hours` variable |
+| `ACME_HOSTS` | the `domain` variable |
+| `ACME_DIRECTORY_URL` | the `acme_directory_url` variable. Let's Encrypt production by default |
+| `ACME_CACHE_DIR` | `/var/lib/miiror/acme` |
+
+`TLS_CERT_FILE` and `TLS_KEY_FILE` are not set: they are for local runs and turn ACME off. `ACME_EMAIL` is optional and not set.
+
+The unit has `ProtectSystem=strict`, so the edge can write 2 folders and nothing else. systemd makes both, owned by `miiror`, mode 0700:
+
+| Folder | Unit setting | What for |
+|---|---|---|
+| `/var/lib/miiror` | `StateDirectory=miiror` | the ACME cache: certificates and the account key |
+| `/var/log/miiror` | `LogsDirectory=miiror` | the one request log. The edge rewrites it through `requests.log.tmp`, so it needs the folder |
+
+### What the edge doesn't do yet
+
+The edge in `edge/` listens on 443 and 80. It doesn't answer DNS on 53 or run a traceroute yet. The firewall rules for 53 and ICMP and the `CAP_NET_RAW` capability are here so those can ship without an infra change. Until the edge answers on 53, leave the domain's DNS where it is and skip step 7: see step 8.
+
+## Manual steps
+
+Nothing here has been applied. Do these once, in order. They need `gcloud` and `tofu` 1.10 or later.
+
+### 1. Create the project
+
+```sh
+gcloud projects create miiror-prod --name miiror
+```
+
+Pick your own ID if that one is taken. Use it wherever `miiror-prod` appears below.
+
+### 2. Link billing
+
+```sh
+gcloud billing accounts list
+gcloud billing projects link miiror-prod --billing-account <billing account id>
+```
+
+### 3. Make the state bucket
+
+OpenTofu can't make the bucket that holds its own state.
+
+```sh
+gcloud services enable serviceusage.googleapis.com cloudresourcemanager.googleapis.com storage.googleapis.com --project miiror-prod
+gcloud storage buckets create gs://miiror-prod-tfstate --project miiror-prod --location us-central1 \
+  --uniform-bucket-level-access --public-access-prevention
+gcloud storage buckets update gs://miiror-prod-tfstate --versioning
+```
+
+### 4. First apply
+
+```sh
+cd infra
+cp terraform.tfvars.example terraform.tfvars   # set project_id, region, domain
+# For the first deploy, also set:
+#   acme_directory_url = "https://acme-staging-v02.api.letsencrypt.org/directory"
+gcloud auth application-default login
+tofu init -backend-config="bucket=miiror-prod-tfstate"
+tofu plan
+tofu apply
+```
+
+The apply turns on the APIs it needs. If it fails on an API that was enabled seconds earlier, run it again.
+
+### 5. Set the repository variables
+
+`tofu output github_variables` prints 5 values. Set each as a repository variable (Settings, Secrets and variables, Actions, Variables). None is a secret.
+
+`GCP_PROJECT_ID`, `GCP_ZONE`, `GCP_BUCKET`, `GCP_DEPLOY_SERVICE_ACCOUNT`, `GCP_WORKLOAD_IDENTITY_PROVIDER`
+
+### 6. Upload the fonts
+
+```sh
+gcloud storage cp <font files> gs://miiror-prod-assets/fonts/
+```
+
+### 7. Set the 2 nameserver records at the registrar
+
+The edge is the authoritative DNS for the domain, so the registrar has to point at the VM. `tofu output nameserver_records` prints the addresses.
+
+At the registrar for `miiror.com`, register these 2 nameserver (glue) records, then set them as the domain's nameservers:
+
+| Nameserver | IPv4 | IPv6 |
+|---|---|---|
+| `ns1.miiror.com` | the `ipv4` output | the `ipv6` output |
+| `ns2.miiror.com` | the `ipv4` output | the `ipv6` output |
+
+Both names point at the same VM. A registrar wants 2 names. There is 1 server, so DNS for the domain is down whenever the VM is.
+
+Do this only once the edge answers on port 53. Today's edge doesn't. If you point the registrar at the VM before it does, the domain stops resolving. Check first:
+
+```sh
+dig @<ipv4 output> miiror.com NS +norecurse
+```
+
+Until then, at whoever hosts the domain's DNS now, add an A record for `miiror.com` with the `ipv4` output and an AAAA record with the `ipv6` output. The edge can't get a certificate until the name reaches the VM.
+
+### 8. First deploy
+
+Run the `deploy` workflow by hand from the Actions tab. Until it has run once, the VM has no edge binary and `miiror-edge` stays idle.
+
+Do the first deploy against Let's Encrypt staging (`acme_directory_url` in step 4), so a mistake doesn't use up the production rate limit. The edge refuses visitor handshakes until its certificate is loaded, which takes a minute or so after the name resolves to the VM. Check from your machine:
+
+```sh
+curl -sk -o /dev/null -w '%{http_code}\n' https://miiror.com/api/readout   # 200, with a staging certificate
+```
+
+Then go to production:
+
+1. Remove `acme_directory_url` from `terraform.tfvars` and run `tofu apply`.
+2. On the VM: `sudo google_metadata_script_runner startup`, then `sudo systemctl stop miiror-edge`, `sudo rm -rf /var/lib/miiror/acme`, `sudo systemctl start miiror-edge`. The cache has to go, or the edge keeps serving the staging certificate.
+
+## Day to day
+
+- SSH: `gcloud compute ssh miiror-edge --tunnel-through-iap --project miiror-prod --zone <zone>`. You need `roles/iap.tunnelResourceAccessor` and `roles/compute.osAdminLogin`.
+- A change to the startup script updates the VM's metadata without replacing the VM. It takes effect on the next boot, or now: `sudo google_metadata_script_runner startup`.
+- If the VM is replaced, its addresses stay. Run the `deploy` workflow again to put the edge back.
+- A deploy that fails its health check rolls itself back. To go back by hand, on the VM: `sudo miiror-deploy <release id> <edge sha256> <web sha256>`. The deploy workflow prints all 3 in its last step. Releases stay in the bucket for 30 days.
+- A change to `files/miiror-deploy.sh` reaches the VM the same way as the startup script. Run the startup script again before the next deploy, or the workflow calls the old one.
+
+## Timing VMs
+
+`timing.tf` can add tiny VMs (e2-micro) in other regions, so the page can time you from more than one place. `timing_zones` is empty by default and then nothing in that file exists. To add a second and third VM:
+
+```hcl
+timing_zones = ["europe-west1-b", "asia-southeast1-a"]
+```
+
+Each zone gets 1 VM, a static IPv4 and IPv6 address, and a subnet (`10.10.1.0/24`, `10.10.2.0/24`, in list order, so add to the end only). They open 80/tcp and 443/tcp, and 22/tcp from IAP. They have no service account, no startup script and no logs. `tofu output timing_addresses` prints the addresses.
+
+This is the machines only. What runs on them, how it gets there and which `miiror.com` names point at them is a later ticket.
+
+## Checks
+
+CI (`.github/workflows/infra.yml`) runs these on every PR that touches `infra`:
+
+```sh
+tofu fmt -check -recursive
+tofu init -backend=false
+tofu validate
+tofu test
+bash tests/static_checks.sh   # no load balancer or CDN, no IAM grant beyond the 7 listed, no logs, no key
+bash tests/deploy_test.sh     # miiror-deploy: hashes, health check, rollback
+bash tests/log_ttl_test.sh    # miiror-log-ttl: prunes while the edge is down
+shellcheck files/*.sh tests/*.sh
+```
