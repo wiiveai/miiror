@@ -7,7 +7,9 @@ import type { Ctx, Section } from './ctx';
 export function s09({ signals: S, hud, toast }: Ctx): Section {
   const card = $<HTMLCanvasElement>('#card');
   const shown = wireShare(card, toast);
-  const draw = () => { renderCard(card, S, hud.count()); shown(); };
+  const nums = $('#cardNums');
+  // The line beside the card counts what the card carries, so it stays true once the seconds are on it.
+  const draw = () => { nums.textContent = String(renderCard(card, { signalsRead: hud.count(), geoSecs: S.geoSecs }).length); shown(); };
   let timer: ReturnType<typeof setTimeout> | undefined;
   hud.onChange(() => { clearTimeout(timer); timer = setTimeout(draw, 250); });
   const fonts = document.fonts;

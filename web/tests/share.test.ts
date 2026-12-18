@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { cardStats, renderCard } from '../src/share/card';
+import { cardStats, renderCard, type CardInput } from '../src/share/card';
 import { inAppBrowser } from '../src/share/inapp';
 import { SHARE_TEXT, SHARE_URL, shareData } from '../src/share/link';
 import type { Signals } from '../src/signals';
@@ -30,39 +30,75 @@ const elsewhere = [
 ];
 const strings = (v: unknown): string[] => (v == null || typeof v === 'boolean' ? [] : typeof v === 'object' ? Object.values(v).flatMap(strings) : [String(v)]);
 
+// The card's whole input, spelled out. Record<keyof CardInput, ...> stops compiling when CardInput gains or loses a field.
+const ALLOWED: Record<keyof CardInput, true> = { signalsRead: true, geoSecs: true };
+const SAFE_LINES = /^(miiror|Trackable|without a|single cookie\.|\d{1,3}|signals read about me|0|cookies used|\d{1,5} s|to find my street|See yours at miiror\.com)$/;
+
 describe('the share card', () => {
-  it('draws only the headline, the count, the cookie line and the seconds, with every signal set', () => {
+  it('draws only the headline, the count, the cookie line and the seconds', () => {
     const { canvas, text } = recordingCanvas();
-    renderCard(canvas, full, 41);
+    const stats = renderCard(canvas, { signalsRead: 41, geoSecs: '12' });
     expect(text).toEqual([
       'miiror', 'Trackable', 'without a', 'single cookie.',
       '41', 'signals read about me', '0', 'cookies used', '12 s', 'to find my street',
       'See yours at miiror.com',
     ]);
+    expect(stats).toHaveLength(3);
   });
 
-  it('holds no location, employer, device ID, typed text or accessibility setting', () => {
+  it('takes 2 fields and no more', () => {
+    expect(Object.keys(ALLOWED).sort()).toEqual(['geoSecs', 'signalsRead']);
+    // @ts-expect-error the page's signals are not a CardInput: the card can't be handed them.
+    const refused: CardInput = full;
+    void refused;
+  });
+
+  it('holds no location, employer, device ID, typed text or accessibility setting, even handed every signal', () => {
     const { canvas, text } = recordingCanvas();
-    renderCard(canvas, full, 41);
+    // A caller that defeats the type: every signal the page holds, plus the readout's and the page's other secrets as extra fields.
+    const hostile = { ...full, signalsRead: 41, city2: 'Dallas', owner: 'Example Corp', typed: 'typed-secret-user-A', a11y: 'reduced motion' };
+    renderCard(canvas, hostile as unknown as CardInput);
     const drawn = text.join('\n').toLowerCase();
     const { geoSecs: _allowed, ...rest } = full;
     const secrets = [...strings(rest), ...elsewhere];
     expect(secrets.length).toBeGreaterThan(30);
     expect(secrets.filter((s) => drawn.includes(s.toLowerCase()))).toEqual([]);
+    for (const line of text) expect(line).toMatch(SAFE_LINES);
+  });
+
+  it.each([
+    ['a city as the seconds', { signalsRead: 41, geoSecs: 'Cityville-Sentinel' }],
+    ['coordinates as the seconds', { signalsRead: 41, geoSecs: '32.78,-96.8' }],
+    ['a device ID as the count', { signalsRead: 'deadbeefcafe0123', geoSecs: '12' }],
+    ['typed text as the count', { signalsRead: 'typed-secret-user-A' }],
+    ['a fraction as the count', { signalsRead: 32.78 }],
+    ['a number as the seconds', { signalsRead: 41, geoSecs: 203.0113 }],
+  ])('drops a value that is not plain digits: %s', (_name, input) => {
+    const { canvas, text } = recordingCanvas();
+    renderCard(canvas, input as unknown as CardInput);
+    for (const line of text) expect(line).toMatch(SAFE_LINES);
+    expect(text.join('\n')).not.toMatch(/sentinel|deadbeef|secret|32\.78|203/i);
+    expect(text).toContain('cookies used');
   });
 
   it('shows the street-level seconds only when the visitor allowed location', () => {
     const { canvas, text } = recordingCanvas();
-    renderCard(canvas, { ...full, geoSecs: undefined }, 41);
+    renderCard(canvas, { signalsRead: 41, geoSecs: undefined });
     expect(text.join('\n')).not.toMatch(/street|\d s\b/);
-    expect(cardStats(41)).toHaveLength(2);
-    expect(cardStats(41, '12')).toContainEqual(['12 s', 'to find my street']);
+    expect(cardStats({ signalsRead: 41 })).toHaveLength(2);
+    expect(cardStats({ signalsRead: 41, geoSecs: '12' })).toContainEqual(['12 s', 'to find my street']);
   });
 
-  it('is handed nothing but signals and a count, and reads nothing else', () => {
+  it('reads nothing from the page: no readout, recorder, document, window or navigator', () => {
     const src = readFileSync(`${root}src/share/card.ts`, 'utf8');
-    expect(src).not.toMatch(/readout|recorder|document\.|window\.|navigator\.|location\./);
-    expect([...src.matchAll(/signals\.(\w+)/g)].map((m) => m[1])).toEqual(['geoSecs']);
+    expect(src).not.toMatch(/readout|recorder|document\.|window\.|navigator\.|location\.|signals'/);
+    expect(src).not.toMatch(/export function drawCard/); // free text reaches the canvas only through cardStats
+  });
+
+  it('has a line beside it that counts its numbers instead of fixing them at 2', () => {
+    const html = readFileSync(`${root}index.html`, 'utf8');
+    expect(html).toMatch(/It carries <span id="cardNums">2<\/span> numbers/);
+    expect(readFileSync(`${root}src/sections/s09.ts`, 'utf8')).toMatch(/nums\.textContent = String\(renderCard\(/);
   });
 });
 
