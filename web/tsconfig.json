@@ -15,5 +15,5 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "tests", "e2e", "scripts", "vite.config.ts", "playwright.config.ts"]
+  "include": ["src", "tests", "e2e", "scripts", "vite.config.ts", "playwright.config.ts", "playwright.privacy.config.ts", "privacy"]
 }

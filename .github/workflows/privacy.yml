@@ -1,0 +1,45 @@
+name: privacy
+
+# WII-6806. Builds the page and the edge, runs the real edge binary and drives the built page through a full visit.
+# Fails if any request carries what the visitor made, or goes to a host that isn't miiror.com or under it.
+# It runs on every pull request, with no path filter, so it can be a required check: its name is `privacy / nothing-leaves`.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: privacy-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  nothing-leaves:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # Only GitHub's own actions, each pinned to a commit. web/tests/workflow.test.ts fails on anything else.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: edge/go.mod
+          cache-dependency-path: edge/go.sum
+
+      - run: corepack enable pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Install Chromium
+        run: pnpm --filter @miiror/web exec playwright install --with-deps chromium
+
+      - name: Nothing leaves the browser
+        run: pnpm --filter @miiror/web test:privacy

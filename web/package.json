@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test --trace off",
+    "test:privacy": "playwright test -c playwright.privacy.config.ts --trace off",
     "gen:readout": "node scripts/gen-readout-types.ts",
     "gen:og": "node scripts/gen-og.ts"
   },
