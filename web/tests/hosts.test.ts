@@ -17,7 +17,7 @@ const ours = (host: string) => host === 'miiror.com' || host.endsWith('.miiror.c
 // An XML namespace inside the inline noise texture. It's a name, and browsers never fetch it.
 const NAMESPACES = ['www.w3.org'];
 // Places a visitor can choose to go. Each may appear only as the href of a link in index.html.
-const LINKS = ['wiive.it', 'github.com', 'cppa.ca.gov'];
+const LINKS = ['wiive.it', 'github.com', 'cppa.ca.gov', 'www.openstreetmap.org'];
 
 describe('hosts', () => {
   it('finds the source files', () => expect(sources.length).toBeGreaterThan(40));
@@ -43,11 +43,12 @@ describe('hosts', () => {
   const calls = (name: string) => sources.flatMap(([file, text]) =>
     [...text.matchAll(new RegExp(`\\b${name}\\s*\\(([^,)]*)([,)])`, 'g'))].map((m) => `${file} ${m[1].trim()}${m[2] === ',' ? ' +' : ''}`)).sort();
 
-  it('fetches the readout, the trace, the DNS answer, the one-time name, the opt-in rarity count, the tracker snapshot and the empty timing requests, and nothing else', () => {
+  it('fetches the readout, the trace, the DNS answer, the one-time name, the opt-in rarity count, the tracker snapshot, the map archive and the empty timing requests, and nothing else', () => {
     expect(calls('fetch')).toEqual([
       'src/live/api.ts \'/api/trace\' +',
       'src/live/api.ts `/api/dns/${token}` +',
       'src/live/api.ts `https://${token}.d.${location.hostname}/x` +',
+      'src/map/pmtiles.ts MAP_URL +',
       'src/rarity/count.ts \'/api/rarity\' +',
       'src/readout/fetch.ts \'/api/readout\' +',
       'src/timing/probe.ts url +',
@@ -109,6 +110,40 @@ describe('hosts', () => {
     expect(probe).toMatch(/referrerPolicy: 'no-referrer'/);
     expect(probe).not.toMatch(/method:|body:|headers:/);
     for (const u of urls) expect(u).not.toContain('?');
+  });
+
+  it('reads the map from one file on this origin, by byte range, with no cookie and no Referer', () => {
+    const pm = sources.find(([file]) => file === 'src/map/pmtiles.ts')![1];
+    expect(pm).toMatch(/export const MAP_URL = '\/data\/map\/streets\.pmtiles';/);
+    expect(pm.match(/\bfetch\s*\(/g)).toHaveLength(1);
+    expect(pm).toMatch(/fetch\(MAP_URL, \{ credentials: 'omit', referrerPolicy: 'no-referrer', headers: \{ Range: `bytes=\$\{from\}-\$\{from \+ length - 1\}` \} \}\)/);
+    expect(pm).not.toMatch(/method:|body:/);
+  });
+
+  it('asks for the precise position in one place, after a click, and never lets it pick a tile', () => {
+    const text = (file: string) => sources.find(([f]) => f === file)?.[1] ?? '';
+    expect(sources.filter(([, t]) => /geolocation|\.latitude|\.longitude/.test(t)).map(([f]) => f)).toEqual(['src/sections/s02.ts']);
+    const s02 = text('src/sections/s02.ts');
+    expect(s02.match(/getCurrentPosition/g)).toHaveLength(1);
+    expect(s02.indexOf("btn.addEventListener('click'")).toBeLessThan(s02.indexOf('getCurrentPosition'));
+    expect(s02.indexOf('getCurrentPosition')).toBeLessThan(s02.indexOf('return {'));
+    // In the map, tiles are picked in load() and finer(). Both take no argument, and both read the network circle only.
+    const map = text('src/map/index.ts');
+    expect(map.match(/\bcover\(/g)).toHaveLength(2);
+    for (const call of map.match(/\bcover\([^)]*\)/g) ?? []) expect(call).toMatch(/^cover\(net!?\.lat, net!?\.lon, /);
+    const pin = /\n    pin\(lat, lon\) \{([\s\S]*?)\n    \},/.exec(map)?.[1] ?? '';
+    expect(pin).toContain('pinAt =');
+    expect(pin).not.toMatch(/fetchAll|archive|open\(|cover\(|finer\(/);
+    // A press shuts the archive for good: every read after it is refused before it becomes a request.
+    expect(map).toMatch(/pressed\(\) \{ frozen = true; \}/);
+    expect(map).toMatch(/frozen \? Promise\.reject\(/);
+    expect(map).toMatch(/openArchive\(guarded\)/);
+    expect(map.match(/frozen = /g)).toHaveLength(2);
+    expect(s02.indexOf('real.pressed()')).toBeLessThan(s02.indexOf('getCurrentPosition'));
+    expect(s02.indexOf('real.pressed()')).toBeGreaterThan(s02.indexOf("btn.addEventListener('click'"));
+    // Nothing in src/map but the archive reader can send, and the reader never sees a position.
+    expect(sources.filter(([f, t]) => f.startsWith('src/map/') && /\bfetch\s*\(|sendBeacon/.test(t)).map(([f]) => f)).toEqual(['src/map/pmtiles.ts']);
+    expect(text('src/map/pmtiles.ts')).not.toMatch(/\blat\b|\blon\b|pin/);
   });
 
   it('has no other way to send anything', () => {

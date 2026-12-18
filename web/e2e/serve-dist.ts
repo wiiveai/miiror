@@ -6,6 +6,7 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fixtureLive } from '../fixtures/live.ts';
 import { fixtureTiming } from '../fixtures/timing.ts';
+import { fixtureMap } from '../scripts/fixture-map.ts';
 import { fixtureTrackers } from '../scripts/fixture-trackers.ts';
 import { edgeHeaders } from './edge-headers.ts';
 
@@ -13,7 +14,7 @@ type Handler = (req: IncomingMessage, res: ServerResponse, next: () => void) => 
 /** The same stand-ins the dev server and `vite preview` use for the edge's other routes, so the built page is tested against the same answers. */
 const standIns: Handler[] = [];
 const fakeServer = { middlewares: { use: (h: Handler) => standIns.push(h) } };
-for (const plugin of [fixtureLive(), fixtureTrackers(), fixtureTiming()]) (plugin.configurePreviewServer as (s: unknown) => void)(fakeServer);
+for (const plugin of [fixtureLive(), fixtureTrackers(), fixtureTiming(), fixtureMap()]) (plugin.configurePreviewServer as (s: unknown) => void)(fakeServer);
 
 const dist = fileURLToPath(new URL('../dist', import.meta.url));
 const fixture = readFileSync(fileURLToPath(new URL('../fixtures/readout.json', import.meta.url)));

@@ -96,8 +96,18 @@ describe('guardrail 4: nothing that needs a prompt is read without a button pres
     expect(outside).not.toMatch(/geolocation/);
     expect(s02).not.toMatch(/watchPosition/);
   });
-  it('keeps only the accuracy of a position, never the coordinates', () => {
-    expect(naming(/\.latitude|\.longitude|coords\.(?!accuracy)/)).toEqual([]);
+  it('hands the coordinates of a position to the map on this page in one call, and keeps nothing else but the accuracy', () => {
+    expect(naming(/\.latitude|\.longitude/)).toEqual(['src/sections/s02.ts']);
+    expect(naming(/coords\.(?!accuracy|latitude|longitude)/)).toEqual([]);
+    const s02 = src('src/sections/s02.ts');
+    expect(s02.match(/coords\.(?:latitude|longitude)/g)).toEqual(['coords.latitude', 'coords.longitude']);
+    expect(s02).toMatch(/real\.pin\(pos\.coords\.latitude, pos\.coords\.longitude\);/);
+    // WII-6799: the map holds them in one variable that only the canvas view reads. No attribute, no text and no request is made from it.
+    const map = src('src/map/index.ts');
+    expect(map).not.toMatch(/dataset\.\w+ = [^;]*(?:pinAt|\blat\b|\blon\b|\.cx|\.cy)/);
+    expect(map).not.toMatch(/textContent|innerHTML|setAttribute\((?!'aria-hidden')/);
+    expect(naming(/pinAt/)).toEqual(['src/map/index.ts']);
+    expect(naming(/\bfetch\s*\(/, sources.filter(([f]) => f.startsWith('src/map/')))).toEqual(['src/map/pmtiles.ts']);
   });
   it('has no camera, microphone, motion, clipboard, notification or device read at all', () => {
     expect(naming(/getUserMedia|getDisplayMedia|enumerateDevices|DeviceMotionEvent|DeviceOrientationEvent|devicemotion|deviceorientation|clipboard\.read|readText\(|clipboardData|Notification\b|permissions\.query|requestPermission|navigator\.(usb|bluetooth|hid|serial)|requestDevice/)).toEqual([]);
@@ -172,7 +182,7 @@ describe('guardrail 8: accessibility settings and the employer network stay on t
   it('reads one accessibility setting, in one place, to decide how to draw', () => {
     // dom.ts decides how to draw. fingerprint/a11y.ts reads the settings to show them on the page, and the device ID is built without it (tests/fingerprint.test.ts).
     expect(naming(A11Y)).toEqual(['src/dom.ts', 'src/fingerprint/a11y.ts']);
-    expect(naming(/reducedMotion\(/)).toEqual(['src/particles/index.ts', 'src/replay/player.ts', 'src/sections/s01.ts', 'src/sections/s02.ts', 'src/timing/step.ts']);
+    expect(naming(/reducedMotion\(/)).toEqual(['src/map/index.ts', 'src/particles/index.ts', 'src/replay/player.ts', 'src/sections/s01.ts', 'src/sections/s02.ts', 'src/timing/step.ts']);
     // Never as a signal: it isn't in the device ID, a section's rows or the count on the card.
     expect(naming(/reducedMotion|matchMedia/, sources.filter(([f]) => /^src\/(share|readout|ui\/hud)/.test(f) || f === 'src/signals/deviceId.ts' || f === 'src/signals/hash.ts'))).toEqual([]);
     expect(src('src/signals/index.ts').match(/matchMedia\(/g)).toHaveLength(1);

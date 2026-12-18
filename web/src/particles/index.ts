@@ -17,6 +17,10 @@ export interface Particles {
   setPointer(x: number, y: number): void;
   /** Where the section 05 streams end, in stage units. None, and the scene stays dust. */
   setNodes(nodes: readonly { x: number; y: number }[]): void;
+  /** How many points there are: the length a street shape must have, times 3. */
+  readonly count: number;
+  /** The real map's roads, as targets for the map shape. Null puts the made-up streets back. */
+  setStreets(points: Float32Array | null): void;
   /** Builds the two shapes that are drawn from the device seed. */
   setSeed(seed: number): void;
   puff(strength?: number): void;
@@ -55,6 +59,7 @@ export function createParticles(cv: HTMLCanvasElement, onRing: (diameterPx: numb
   let mx = -999, my = -999, yaw = 0, pitch = 0, zoom = 1, ringR = .85, ringT = .85, zoomT = 1;
   let stageEl: HTMLElement | null = null, alphaNow = .5;
   let nodes: readonly { x: number; y: number }[] = [];
+  let madeUp: Float32Array | null = null, streets: Float32Array | null = null;
 
   const html = document.documentElement, still = createStill(cv);
   let g: Gl | null = openGl(cv, SEED, P);
@@ -155,7 +160,9 @@ export function createParticles(cv: HTMLCanvasElement, onRing: (diameterPx: numb
     setMap(ring, z) { ringT = ring; zoomT = z; },
     setPointer(x, y) { mx = x; my = y; },
     setNodes(next) { nodes = next.slice(); if (nodes.length) SH.diffuse = genDiffuse(mulberry(5), N, nodes.length); else delete SH.diffuse; },
-    setSeed(seed) { SH.print = genPrint(mulberry(seed), N, seed); SH.map = genMap(mulberry(seed ^ 99), N); seedVer++; },
+    setSeed(seed) { SH.print = genPrint(mulberry(seed), N, seed); madeUp = genMap(mulberry(seed ^ 99), N); SH.map = streets ?? madeUp; seedVer++; },
+    count: N,
+    setStreets(points) { streets = points && points.length === N * 3 ? points : null; if (madeUp) { SH.map = streets ?? madeUp; seedVer++; } },
     puff(s = 12) { if (RM || !g) return; for (let i = 0; i < N * 2; i++) V[i] += (Math.random() - .5) * s; },
     wipe() { wiped = true; },
     resize,

@@ -1,6 +1,6 @@
 import type { Rng } from '../rng';
 
-/** A street grid with one diagonal and one empty block. It stands in until the real map lands. */
+/** A street grid with one diagonal and one empty block. It shows until the real map's tiles arrive, and for good when they don't (src/map). */
 export function genMap(r: Rng, n: number): Float32Array {
   const a = new Float32Array(n * 3), L = 1.25;
   for (let i = 0; i < n; i++) {
