@@ -11,6 +11,10 @@ describe('.github/workflows/web.yml', () => {
   it("uses only GitHub's own actions, each pinned to a 40-character commit", () => {
     expect(uses.length).toBeGreaterThanOrEqual(2);
     for (const u of uses) expect(u).toMatch(/^actions\/[a-z-]+@[0-9a-f]{40}$/);
+    // Every way YAML can spell the key is counted: quoted, in a flow mapping, with a space before the colon.
+    const bare = yml.replace(/#.*$/gm, '');
+    expect(bare.match(/\buses\b/g)).toHaveLength(uses.length);
+    expect(bare).not.toMatch(/docker:\/\/|\.\/\.github\/actions/);
   });
   it('gets pnpm through corepack', () => {
     expect(runs).toContain('corepack enable pnpm');
