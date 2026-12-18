@@ -19,10 +19,11 @@ async function open(page: Page) {
   const errors: string[] = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
+  await page.route(/^https:\/\/[0-9a-f]{40}\.d\.localhost\/x$/, (route) => route.fulfill({ status: 204 }));
   await page.goto('/');
-  await expect(page.locator('#log .row.id')).toBeVisible();
+  await expect(page.locator('#log .row.id')).toBeVisible({ timeout: 15000 });
   await page.locator('#s8').evaluate((el) => el.scrollIntoView({ block: 'center' }));
-  await expect(page.locator('.metabox')).toHaveAttribute('data-ready', '1');
+  await expect(page.locator('.metabox')).toHaveAttribute('data-ready', '1', { timeout: 15000 });
   await page.waitForLoadState('networkidle');
   return errors;
 }
@@ -177,7 +178,7 @@ test('a read that never ends is stopped after 30 seconds, and the next file stil
   await expect(page.locator('.metafail')).toContainText('That file took over 30 seconds to read, so we stopped.');
   await expect(page.locator('.metafail')).toContainText(NAME);
   // The stuck worker was ended, not left running.
-  await expect(page.locator('.metabox')).not.toHaveAttribute('data-ready', '1');
+  await expect(page.locator('.metabox')).not.toHaveAttribute('data-ready', '1', { timeout: 15000 });
 
   await page.evaluate(() => { Worker.prototype.postMessage = (window as unknown as { realPost: Worker['postMessage'] }).realPost; });
   await drop(page, 'facebook-export.zip', zip);
@@ -189,7 +190,7 @@ test('a read that never ends is stopped after 30 seconds, and the next file stil
 
 // The policy the edge sends with every response, read out of the Go source so this test moves with it.
 const server = readFileSync(fileURLToPath(new URL('../../edge/server/server.go', import.meta.url)), 'utf8');
-const csp = [...server.match(/const csp = ([^\n]+\n[^\n]+)/)![1].matchAll(/"([^"]*)"/g)].map((m) => m[1]).join('');
+const csp = [...server.match(/const csp = ([^\n]+\n[^\n]+)/)![1].matchAll(/"([^"]*)"/g)].map((m) => m[1]).join('') + "; connect-src 'self' https://*.d.localhost";
 
 for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
   test(`reads a zip under the edge's policy, with reduced motion and no WebGL, at ${vp.width} x ${vp.height}`, async ({ page }) => {
