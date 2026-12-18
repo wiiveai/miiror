@@ -1,5 +1,6 @@
 import { $, $$, esc, reducedMotion } from '../dom';
 import type { Readout } from '../readout/types.gen';
+import { asked } from '../ui/asked';
 import type { Ctx, Section } from './ctx';
 
 const km = (n: number): string => String(n >= 10 ? Math.round(n) : Math.round(n * 10) / 10);
@@ -46,7 +47,7 @@ export function s02({ signals: S, readout, hud, particles, recorder }: Ctx): Sec
   }
   if (tcp?.hops != null) {
     $('#route').hidden = false;
-    const rows: [string, string, string][] = [['1', 'miiror edge', ''], ['', `${tcp.hops} hops in between`, ''], ['', 'You', rtt != null ? `${km(rtt)} ms away` : '']];
+    const rows: [string, string, string][] = [['1', 'miiror edge', ''], ['', `${tcp.hops} hops in between`, 'a guess'], ['', 'You', rtt != null ? `${km(rtt)} ms away` : '']];
     $('#hops').innerHTML = rows.map((r) => `<li><span>${r[0]}</span><b>${esc(r[1])}</b><span>${esc(r[2])}</span></li>`).join('');
   }
   $('#vpn').textContent = vpnLine(S.city, readout);
@@ -54,7 +55,7 @@ export function s02({ signals: S, readout, hud, particles, recorder }: Ctx): Sec
   btn.addEventListener('click', () => {
     const t = performance.now();
     if (!navigator.geolocation) { msg.textContent = 'This browser has no location to give. Good browser.'; return; }
-    msg.textContent = 'Your browser is asking you now.';
+    msg.textContent = 'Your browser is asking you now.'; asked();
     // Only the accuracy is read. The coordinates aren't kept, drawn or sent.
     navigator.geolocation.getCurrentPosition((pos) => {
       S.geoSecs = ((performance.now() - recorder.t0) / 1000).toFixed(0);
@@ -77,7 +78,7 @@ export function s02({ signals: S, readout, hud, particles, recorder }: Ctx): Sec
       if (rtt == null || dist == null) return;
       setTimeout(() => {
         stepTime.classList.add('on'); hud.read('round-trip time');
-        $('#pings').textContent = [`${km(rtt)} ms round trip`, tcp?.hops != null ? `${tcp.hops} hops` : ''].filter(Boolean).join(' · ');
+        $('#pings').textContent = [`${km(rtt)} ms round trip`, tcp?.hops != null ? `${tcp.hops} hops, a guess` : ''].filter(Boolean).join(' · ');
         if (tcp?.hops != null) hud.read('hop count');
         if (best == null || dist < best) { best = dist; narrow(2, `≈ ${km(dist)} km`); }
       }, reducedMotion() ? 0 : 1800);
