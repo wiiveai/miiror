@@ -116,6 +116,7 @@ html.light .btn:not(.ghost){background:var(--ink);color:#fff}
 .same b{color:var(--fg);font-weight:600}
 
 /* 05 */
+#refHead,#refLede{overflow-wrap:anywhere}
 .trk{list-style:none;margin:2rem 0 0;padding:0}
 .trk li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:12px 0;border-top:1px solid var(--line)}
 .trk b{font-weight:700} .trk li>span:last-child{color:var(--dim);font-size:.92rem;grid-column:1/-1}
