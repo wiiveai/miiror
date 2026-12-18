@@ -1,0 +1,52 @@
+name: trackers
+
+# Rebuilds the section 05 tracker snapshot once a week and keeps it as an artifact.
+# The dataset version is pinned in jobs/trackers/config.json. A weekly run refreshes where the servers are.
+on:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trackers
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Where the location database the edge uses can be downloaded. Set as a repository variable.
+      GEO_MMDB_URL: ${{ vars.GEO_MMDB_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @miiror/jobs-trackers test
+      - name: Build the snapshot
+        run: node jobs/trackers/build.mjs
+      - name: Fetch the location database
+        if: env.GEO_MMDB_URL != ''
+        run: curl --fail --silent --show-error --location --output "$RUNNER_TEMP/geo.mmdb" "$GEO_MMDB_URL"
+      - name: Locate the servers
+        if: env.GEO_MMDB_URL != ''
+        run: node jobs/trackers/locate.mjs --mmdb "$RUNNER_TEMP/geo.mmdb"
+      - name: Say so when the servers were not located
+        if: env.GEO_MMDB_URL == ''
+        run: echo "::warning::GEO_MMDB_URL is not set, so this snapshot has no server places."
+      - name: Print the credit line
+        run: node -e "console.log(require('./data/trackers/_meta.json').line)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trackers
+          path: data/trackers
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30

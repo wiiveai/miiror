@@ -1,0 +1,104 @@
+{
+  "source": {
+    "name": "WhoTracks.me",
+    "publisher": "Ghostery",
+    "url": "https://www.ghostery.com/whotracksme",
+    "licence": "CC BY 4.0",
+    "licenceUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "version": "2026-11",
+    "region": "global",
+    "baseUrl": "https://s3.amazonaws.com/data.whotracks.me",
+    "files": {
+      "sites": {
+        "path": "{version}/{region}/sites.csv",
+        "sha256": "c496fa1da6e8f826ddb4ae9408b9a20dcd929054f947ea9b0fdcbecfe81727e1"
+      },
+      "sitesTrackers": {
+        "path": "{version}/{region}/sites_trackers.csv",
+        "sha256": "cbdd43fc559feef2aa8a32bec9d90af8fc128ef0fe216102c18d24804769e443"
+      },
+      "trackers": {
+        "path": "{version}/{region}/trackers.csv",
+        "sha256": "1bae827d77f913212c1be1cfaa7a105594c3411533fec7a8bd1e1c9e47220ddb"
+      }
+    }
+  },
+  "names": {
+    "name": "WhoTracks.me tracker database",
+    "publisher": "Ghostery",
+    "licence": "CC BY 4.0",
+    "licenceUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "version": "2022-08-02",
+    "commit": "3d961e6231e6bec7094fa1436a118d57c54aeae6",
+    "url": "https://raw.githubusercontent.com/ghostery/whotracks.me/3d961e6231e6bec7094fa1436a118d57c54aeae6/whotracksme/data/assets/trackerdb.sql",
+    "sha256": "061e2a13b5340cf6b86bc0514f097cb2c9f84d78f99705b1a3d5ada919b165df"
+  },
+  "maxSites": 10000,
+  "collectsAt": 0.1,
+  "maxServers": 5,
+  "skipCategories": [
+    "unknown",
+    "extensions"
+  ],
+  "categories": {
+    "advertising": "Ads",
+    "pornvertising": "Adult ads",
+    "site_analytics": "Analytics",
+    "social_media": "Social",
+    "audio_video_player": "Video",
+    "comments": "Comments",
+    "customer_interaction": "Customer chat",
+    "essential": "Site tools",
+    "consent": "Consent",
+    "telemetry": "Telemetry",
+    "email": "Email",
+    "cdn": "CDN",
+    "hosting": "Hosting",
+    "misc": "Other"
+  },
+  "signals": {
+    "cookie": {
+      "column": "cookies",
+      "text": "A cookie that IDs your browser."
+    },
+    "id": {
+      "column": "bad_qs",
+      "text": "An ID for you in the request address."
+    },
+    "page": {
+      "column": "referer_leaked",
+      "text": "The address of the page you're on."
+    }
+  },
+  "top": {
+    "minCompanies": 3,
+    "news": {
+      "sites": [
+        "nytimes.com",
+        "theguardian.com",
+        "cnn.com",
+        "bbc.co.uk"
+      ],
+      "category": "News and Portals"
+    },
+    "shopping": {
+      "sites": [
+        "amazon.com",
+        "ebay.com"
+      ],
+      "category": "E-Commerce"
+    },
+    "social": {
+      "sites": [
+        "reddit.com",
+        "facebook.com",
+        "instagram.com",
+        "x.com",
+        "linkedin.com",
+        "pinterest.com",
+        "tiktok.com",
+        "tumblr.com"
+      ]
+    }
+  }
+}

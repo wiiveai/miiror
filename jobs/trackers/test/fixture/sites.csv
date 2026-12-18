@@ -1,0 +1,21 @@
+,month,country,site,category,popularity,cookies
+0,2026-11,global,news-1.example,News and Portals,0.96,0.1
+1,2026-11,global,news-2.example,News and Portals,0.92,0.1
+2,2026-11,global,news-3.example,News and Portals,0.88,0.1
+3,2026-11,global,news-4.example,News and Portals,0.84,0.1
+4,2026-11,global,news-5.example,News and Portals,0.80,0.1
+5,2026-11,global,news-6.example,News and Portals,0.76,0.1
+6,2026-11,global,news-7.example,News and Portals,0.72,0.1
+7,2026-11,global,shop-1.example,E-Commerce,0.66,0.1
+8,2026-11,global,shop-2.example,E-Commerce,0.62,0.1
+9,2026-11,global,shop-3.example,E-Commerce,0.58,0.1
+10,2026-11,global,shop-4.example,E-Commerce,0.54,0.1
+11,2026-11,global,shop-5.example,E-Commerce,0.50,0.1
+12,2026-11,global,shop-6.example,E-Commerce,0.46,0.1
+13,2026-11,global,chat-1.example,Entertainment,0.41,0.1
+14,2026-11,global,chat-2.example,Entertainment,0.37,0.1
+15,2026-11,global,chat-3.example,Entertainment,0.33,0.1
+16,2026-11,global,blog-1.example,Uncategorized,0.30,0.1
+17,2026-11,global,blog-2.example,Uncategorized,0.29,0.1
+18,2026-11,global,quiet.example,Reference,0.20,0.1
+19,2026-11,global,bad_site/../x,Uncategorized,0.10,0.1
