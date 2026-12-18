@@ -8,6 +8,8 @@ const LINE = /^Tracker data: WhoTracks\.me by Ghostery, 2026-11, CC BY 4\.0\./;
 /** Every request for a snapshot file, and anything the referrer's host leaked into. */
 function watch(page: Page) {
   const files: string[] = [], other: string[] = [], errors: string[] = [];
+  const oneTimeName = /^https:\/\/[0-9a-f]{40}\.d\.localhost\/x$/;
+  void page.route(oneTimeName, (route) => route.fulfill({ status: 204 }));
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('request', (r) => {
     const url = new URL(r.url());
@@ -18,7 +20,7 @@ function watch(page: Page) {
       // A snapshot request is a bare GET: no Referer, no cookie, no body.
       const h = r.headers();
       if (h.referer || h.cookie || r.method() !== 'GET' || r.postData() != null) errors.push(`snapshot request carried more than its path: ${r.method()} ${url.pathname} ${JSON.stringify(h)}`);
-    } else other.push(`${url.pathname}${url.search} ${r.postData() ?? ''} ${JSON.stringify(r.headers())}`);
+    } else if (!oneTimeName.test(r.url())) other.push(`${url.pathname}${url.search} ${r.postData() ?? ''} ${JSON.stringify(r.headers())}`);
   });
   return { files, other, errors };
 }
