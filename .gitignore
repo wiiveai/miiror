@@ -10,3 +10,5 @@ dist/
 *.tfstate*
 /data/trackers/
 /.cache/
+/edge/edge
+*.pem
