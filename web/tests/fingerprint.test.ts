@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { readA11y } from '../src/fingerprint/a11y';
 import { ANCHOR, guessAge, scoreFromMs, yearFromScore } from '../src/fingerprint/age';
 import { confidentApps, MARKER_FONTS } from '../src/fingerprint/apps';
-import { readAudioSig, type OfflineCtor } from '../src/fingerprint/audio';
+import { audioAltered, readAudioSig, type OfflineCtor } from '../src/fingerprint/audio';
 import { components, hashId, type IdParts } from '../src/fingerprint/id';
 import { detectIncognito, gb } from '../src/fingerprint/incognito';
 import { EMPTY, type Fingerprint } from '../src/fingerprint/index';
@@ -15,6 +15,7 @@ import { noiseLine, printRows, rarityLines } from '../src/fingerprint/print';
 import { BITS, DATASET, estimateRarity } from '../src/fingerprint/rarity';
 import { reveals } from '../src/fingerprint/reveals';
 import { readVoiceList } from '../src/fingerprint/voices';
+import { within } from '../src/fingerprint/within';
 import type { Readout } from '../src/readout/types.gen';
 import type { Signals } from '../src/signals';
 import { FONT_LIST } from '../src/signals/fonts';
@@ -119,7 +120,11 @@ describe('noise', () => {
     expect(noiseLine(fp())).toBeNull();
     expect(noiseLine(fp({ audio: { value: null, noisy: 'differs' } }))).toBe("Your browser adds noise to its audio signature. We read it 2 times and got 2 answers. That's your browser protecting you, so we left it out of the ID.");
     expect(noiseLine(fp({ canvas: { value: null, noisy: 'altered' } }))).toContain('We drew 4 plain squares and they came back with the wrong colours.');
-    expect(noiseLine(fp({ canvas: { value: null, noisy: 'altered' }, audio: { value: null, noisy: 'differs' } }))).toContain('its drawing and audio signatures. We read it 2 times');
+    expect(noiseLine(fp({ audio: { value: null, noisy: 'altered' } }))).toBe("Your browser adds noise to its audio signature. We rendered a flat signal and it came back changed. That's your browser protecting you, so we left it out of the ID.");
+    expect(noiseLine(fp({ canvas: { value: null, noisy: 'differs' }, audio: { value: null, noisy: 'differs' } }))).toContain('its drawing and audio signatures. We read each 2 times and got 2 answers. ');
+    // 2 signatures caught by 2 different checks: each check is named, and neither is credited with the other's catch.
+    expect(noiseLine(fp({ canvas: { value: null, noisy: 'altered' }, audio: { value: null, noisy: 'differs' } })))
+      .toContain('its drawing and audio signatures. We drew 4 plain squares and they came back with the wrong colours. We read the audio 2 times and got 2 answers. That');
   });
 });
 
@@ -141,9 +146,39 @@ describe('the audio signature', () => {
     const noisy = ctor(() => (n++ % 13) * 1e-7 * (n > 5000 ? 2 : 1));
     expect(compare(await readAudioSig(noisy), await readAudioSig(noisy)).noisy).toBe('differs');
   });
+  /** An audio stack that renders a flat signal, and optionally scales it the same way on every read, as a farbling browser does. */
+  const flat = (scale: number, hasSource = true): OfflineCtor => class {
+    destination = {};
+    createConstantSource = hasSource ? () => ({ offset: { value: 0 }, connect() {}, start() {} }) : undefined;
+    async startRendering() { const d = new Float32Array(256).fill(scale); return { getChannelData: () => d }; }
+  } as unknown as OfflineCtor;
+
+  it('catches noise that is the same on every read, by rendering a flat signal', async () => {
+    expect(await audioAltered(flat(1))).toBe(false);
+    expect(await audioAltered(flat(.9993))).toBe(true);
+    // 2 reads agree, so only the flat signal gives it away.
+    expect(compare('AAAA', 'AAAA', await audioAltered(flat(.9993)))).toEqual({ value: null, noisy: 'altered' });
+  });
+  it('claims no noise when the flat-signal check cannot run', async () => {
+    expect(await audioAltered(undefined)).toBe(false);
+    expect(await audioAltered(flat(.5, false))).toBe(false);
+    expect(await audioAltered(class { constructor() { throw new Error('blocked'); } } as unknown as OfflineCtor)).toBe(false);
+  });
   it('is null when the browser has no offline audio, or blocks it', async () => {
     expect(await readAudioSig(undefined)).toBeNull();
     expect(await readAudioSig(class { constructor() { throw new Error('blocked'); } } as unknown as OfflineCtor)).toBeNull();
+  });
+});
+
+describe('a read that breaks or hangs', () => {
+  it('is given up on, so the page still gets built', async () => {
+    vi.useFakeTimers();
+    const hung = within(new Promise<string>(() => {}), 1500, 'missing');
+    vi.advanceTimersByTime(1500);
+    expect(await hung).toBe('missing');
+    vi.useRealTimers();
+    expect(await within(Promise.reject(new Error('blocked')), 1500, 'missing')).toBe('missing');
+    expect(await within(Promise.resolve('read'), 1500, 'missing')).toBe('read');
   });
 });
 

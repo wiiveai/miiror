@@ -7,13 +7,14 @@ import { defaultTextPx, readA11y } from './a11y';
 import { detectAdBlock } from './adblock';
 import { guessAge, type AgeGuess } from './age';
 import { confidentApps, MARKER_FONTS, readMarkerFonts, type AppName } from './apps';
-import { offlineAudio, readAudioSig } from './audio';
+import { audioAltered, offlineAudio, readAudioSig } from './audio';
 import { components, hashId, type Component } from './id';
 import { detectIncognito, type Incognito } from './incognito';
 import { readKeyboard } from './keyboard';
 import { canvasAltered, compare, type Read2 } from './noise';
 import { estimateRarity, type Rarity, type RarityKey } from './rarity';
 import { readVoiceList } from './voices';
+import { within } from './within';
 
 /** Everything sections 03 and 04 show beyond `Signals`. It lives in this tab and nowhere else. */
 export interface Fingerprint {
@@ -44,14 +45,26 @@ export const fingerprint = (): Fingerprint => current;
 /** Runs when a late signal (the ad blocker check) lands. */
 export const onFingerprintChange = (cb: () => void): void => { subs.push(cb); };
 
+/** Some locked-down browsers throw on the property itself. */
+const speech = (): SpeechSynthesis | undefined => { try { return window.speechSynthesis; } catch { return undefined; } };
+
 type Nav = Navigator & { userAgentData?: { brands?: { brand: string }[] }; keyboard?: Parameters<typeof readKeyboard>[0] };
+
+/** How long one late read may take before it counts as missing. */
+const WAIT_MS = 1500;
 
 /**
  * Reads the signals that need a second look or an answer that comes late, then rebuilds the device ID
  * from its 8 components. It changes `signals.id`, `seed`, `age` and `voices` in place, so every section
  * built afterwards shows the same ID. No request is made and nothing is stored.
+ * It never throws and never waits longer than `WAIT_MS`: if a read breaks, the page is built from
+ * what `collectSignals` already had.
  */
 export async function finishFingerprint(signals: Signals, readout: Readout | null): Promise<Fingerprint> {
+  try { return await finish(signals, readout); } catch { return current; }
+}
+
+async function finish(signals: Signals, readout: Readout | null): Promise<Fingerprint> {
   const nav = navigator as Nav, mark = (k: string) => { signals.at[k] = performance.now(); };
   const chromium = !!nav.userAgentData?.brands?.some((b) => b.brand === 'Chromium');
   const Audio = offlineAudio(window);
@@ -59,12 +72,13 @@ export async function finishFingerprint(signals: Signals, readout: Readout | nul
 
   const canvas = compare(signals.canvas, readCanvasSig(document), canvasAltered(document));
   const markers = readMarkerFonts(document), fonts = [...signals.fonts, ...markers];
-  const [a1, a2, voices, incognito, keyboard] = await Promise.all([
-    readAudioSig(Audio), readAudioSig(Audio), readVoiceList(window.speechSynthesis),
-    detectIncognito({ chromium, heapLimit, estimate: nav.storage?.estimate ? () => nav.storage.estimate() : undefined }),
-    readKeyboard(nav.keyboard),
+  const [a1, a2, flat, voices, incognito, keyboard] = await Promise.all([
+    within(readAudioSig(Audio), WAIT_MS, null), within(readAudioSig(Audio), WAIT_MS, null), within(audioAltered(Audio), WAIT_MS, false),
+    within(readVoiceList(speech()), WAIT_MS, []),
+    within(detectIncognito({ chromium, heapLimit, estimate: nav.storage?.estimate ? () => nav.storage.estimate() : undefined }), WAIT_MS, null),
+    within(readKeyboard(nav.keyboard), WAIT_MS, null),
   ]);
-  const audio = compare(a1, a2);
+  const audio = compare(a1, a2, flat);
   mark('audio'); mark('voices');
 
   const rows = components({

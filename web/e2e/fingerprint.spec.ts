@@ -53,6 +53,31 @@ test('says so when the audio signature moves between 2 reads', async ({ page }) 
   await expect(page.locator('#kv tr', { hasText: 'audio signature' })).toContainText('left out');
 });
 
+test('says so when audio noise is the same on every read, which 2 reads alone would miss', async ({ page }) => {
+  // What a farbling browser does: every sample is scaled by one factor for the whole visit.
+  await page.addInitScript(() => {
+    const real = AudioBuffer.prototype.getChannelData;
+    AudioBuffer.prototype.getChannelData = function (c) { const d = real.call(this, c); for (let i = 0; i < d.length; i++) d[i] *= .9993; return d; };
+  });
+  await ready(page);
+  await expect(page.locator('#s4 .fp-noise')).toContainText('Your browser adds noise to its audio signature. We rendered a flat signal and it came back changed.');
+  await expect(page.locator('#kv tr', { hasText: 'audio signature' })).toContainText('left out');
+});
+
+test('still builds the page when a late read hangs or throws', async ({ page }) => {
+  await page.addInitScript(() => {
+    OfflineAudioContext.prototype.startRendering = () => new Promise(() => {});
+    Object.defineProperty(navigator.storage, 'estimate', { value: () => new Promise(() => {}) });
+    Object.defineProperty(window, 'speechSynthesis', { get() { throw new Error('blocked'); } });
+  });
+  // The page gives each read 1.5 s, then builds without it.
+  await page.goto('/');
+  await expect(page.locator('#devid')).toHaveText(/^[0-9A-F]{4}·[0-9A-F]{4}·[0-9A-F]{4}$/);
+  await expect(page.locator('#kv tr', { hasText: 'audio signature' })).toContainText('blocked');
+  await expect(page.locator('#s4 .fp-noise')).toHaveCount(0);
+  await expect(page.locator('#says .say')).not.toHaveCount(0);
+});
+
 test('follows the reveal rules: 6 lines, the fallback for incognito, the age as a guess', async ({ page }) => {
   await ready(page);
   await expect(page.locator('#says .say')).toHaveCount(6);

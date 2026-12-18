@@ -2,6 +2,7 @@ import { hex } from '../signals/hash';
 
 interface OfflineCtx {
   createOscillator(): { type: string; frequency: { value: number }; connect(n: unknown): void; start(t: number): void };
+  createConstantSource?: () => { offset: { value: number }; connect(n: unknown): void; start(t: number): void };
   createDynamicsCompressor(): Record<'threshold' | 'knee' | 'ratio' | 'attack' | 'release', { value: number } | undefined> & { connect(n: unknown): void };
   destination: unknown;
   startRendering(): Promise<{ getChannelData(c: number): ArrayLike<number> }>;
@@ -28,6 +29,26 @@ export async function readAudioSig(Ctor: OfflineCtor | undefined): Promise<strin
     for (let i = FROM; i < TO; i++) sum += Math.abs(data[i] ?? 0);
     return sum ? hex(String(sum), 8, 5) : null;
   } catch { return null; }
+}
+
+const FLAT = 256;
+
+/**
+ * Noise that's the same on every read of one visit hides from a 2-read check, and changes on the next
+ * visit. So this also renders a flat signal, every sample 1, and reads it back. An honest audio stack
+ * returns exactly 1 each time. False when the browser can't run the check: then nothing is claimed.
+ */
+export async function audioAltered(Ctor: OfflineCtor | undefined): Promise<boolean> {
+  try {
+    if (!Ctor) return false;
+    const ctx = new Ctor(1, FLAT, 44100);
+    if (!ctx.createConstantSource) return false;
+    const src = ctx.createConstantSource();
+    src.offset.value = 1; src.connect(ctx.destination); src.start(0);
+    const data = (await ctx.startRendering()).getChannelData(0);
+    for (let i = 0; i < FLAT; i++) if (data[i] !== 1) return true;
+    return false;
+  } catch { return false; }
 }
 
 export const offlineAudio = (w: object): OfflineCtor | undefined => {

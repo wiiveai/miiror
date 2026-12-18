@@ -11,13 +11,21 @@ export function printRows(fp: Fingerprint): Row[] {
   return rows;
 }
 
-/** Said under the table when the browser fights back. Null when both signatures read clean. */
+const HOW = {
+  canvas: { differs: 'We read the drawing 2 times and got 2 answers.', altered: 'We drew 4 plain squares and they came back with the wrong colours.' },
+  audio: { differs: 'We read the audio 2 times and got 2 answers.', altered: 'We rendered a flat signal and it came back changed.' },
+} as const;
+
+/** Said under the table when the browser fights back. Null when both signatures read clean. It names the check that caught each one. */
 export function noiseLine(fp: Pick<Fingerprint, 'canvas' | 'audio'>): string | null {
-  const what = [fp.canvas.noisy && 'drawing', fp.audio.noisy && 'audio'].filter(Boolean);
-  if (!what.length) return null;
-  const twice = [fp.canvas.noisy, fp.audio.noisy].includes('differs');
-  const how = twice ? 'We read it 2 times and got 2 answers.' : "We drew 4 plain squares and they came back with the wrong colours.";
-  return `Your browser adds noise to its ${what.join(' and ')} signature${what.length > 1 ? 's' : ''}. ${how} That's your browser protecting you, so we left ${what.length > 1 ? 'them' : 'it'} out of the ID.`;
+  const hit = (['canvas', 'audio'] as const).filter((k) => fp[k].noisy);
+  if (!hit.length) return null;
+  const both = hit.length > 1, kinds = hit.map((k) => fp[k].noisy as 'differs' | 'altered');
+  const how = !both ? (kinds[0] === 'differs' ? 'We read it 2 times and got 2 answers.' : HOW[hit[0]].altered)
+    : kinds.every((k) => k === 'differs') ? 'We read each 2 times and got 2 answers.'
+      : hit.map((k, i) => HOW[k][kinds[i]]).join(' ');
+  const what = hit.map((k) => (k === 'canvas' ? 'drawing' : 'audio')).join(' and ');
+  return `Your browser adds noise to its ${what} signature${both ? 's' : ''}. ${how} That's your browser protecting you, so we left ${both ? 'them' : 'it'} out of the ID.`;
 }
 
 const nf = new Intl.NumberFormat('en-US');

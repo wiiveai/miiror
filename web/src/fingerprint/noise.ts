@@ -1,7 +1,7 @@
 /** One signature, read 2 times. `noisy` is why it can't be trusted, when it can't. */
 export interface Read2 {
   value: string | null;
-  /** 'differs': 2 reads gave 2 answers. 'altered': a plain square came back with the wrong pixels. */
+  /** 'differs': 2 reads gave 2 answers. 'altered': a plain square, or a flat audio signal, came back changed. */
   noisy: false | 'differs' | 'altered';
 }
 
