@@ -27,6 +27,7 @@ The miiror.com client: Vite and TypeScript, no framework, nothing loaded from an
 | `src/meta` | the Meta export reader for section 08: a zip reader, the parser, the worker and the download guide. The file never leaves the tab |
 | `src/ui` | hud, rail, toast, hesitation label |
 | `src/readout` | the request to `GET /api/readout`, checked against the contract |
+| `src/map` | section 02's real map: the tile cover, a PMTiles reader, a vector tile reader, the canvas and the particle targets. See "The map" |
 | `src/timing` | section 02, step 2: times the timing servers and narrows the circle. See "Region timing" |
 | `src/trackers` | section 05's data: the referrer match, the snapshot files under `/data/trackers/`, and the words made from them |
 | `src/live` | the calls that follow the readout: the one-time DNS name, `/api/dns/<token>`, `/api/trace` and the count beacons |
@@ -34,6 +35,7 @@ The miiror.com client: Vite and TypeScript, no framework, nothing loaded from an
 | `fixtures/timings.json` | round-trip times from 5 cities, for the narrowing tests. Modelled for now, not recorded |
 | `fixtures/trackers` | a made-up tracker snapshot the dev server answers on `/data/trackers/` |
 | `fixtures/live.ts` | the dev server's `/api/trace`, `/api/dns/<token>` and `/api/count/<event>`, from `trace.json` and `dns.json` |
+| `scripts/fixture-map.ts` | the dev server's `/data/map/streets.pmtiles`: a made-up street grid and river around the fixture readout's city, built in memory |
 | `fixtures/meta` | a Meta export with made-up businesses, for the tests |
 
 ## The readout
@@ -44,12 +46,13 @@ The page asks for `/api/readout` once. `src/readout/parse.ts` checks the answer 
 
 ## After the readout
 
-`src/live/api.ts` is the only other file that sends anything, and `tests/hosts.test.ts` lists each call it may make.
+`src/live/api.ts` and `src/map/pmtiles.ts` are the only other files that send anything, and `tests/hosts.test.ts` lists each call it may make.
 
 | Call | When | What the page does with it |
 |---|---|---|
 | `https://<token>.d.<page host>/x` | the readout has `dns.token` | nothing. It makes the visitor's resolver ask our DNS server |
 | `GET /api/dns/<token>` | right after | 03's DNS line, only when the answer names a provider |
+| `GET /data/map/streets.pmtiles` | on reaching 02, when the readout has a network circle, and again on "Show me exactly" | 02's map. Byte ranges only. See "The map" |
 | `GET /api/trace` | once, when there's a readout | 02's route panel. Hidden on any answer but a 200 with hops |
 | `POST /api/count/<event>` | visit, shared link, section 07, share tap, wiive click | nothing. Once each per page load, no body |
 
@@ -87,7 +90,40 @@ After a contract change, run `gen:readout`. A test fails until you do.
 | `tests/guardrails.test.ts` | a new way to send or store, a write to the address bar, a read of the section 06 text outside `replay/typing.ts`, a permission read outside a click, anything on the share card but its fixed words and bare counts |
 | `e2e/built/guardrails.spec.ts` | a real visit to the built page where a request, the URL, storage or the card carries what was typed, the device ID, the employer or an accessibility setting |
 | `e2e/built/csp.spec.ts` | any Content-Security-Policy violation under the policy in `edge/server/server.go` |
+| `tests/map.test.ts`, `e2e/map.spec.ts` | a tile area under 20 km wide, a tile request that changes with the browser's position, a request after "Show me exactly" that carries the coordinates, a circle that isn't to scale |
 | `tests/workflow.test.ts` | an action in `web.yml` that isn't `actions/*` pinned to a commit |
+
+## The map
+
+Section 02 draws the visitor's real area: streets and water, one colour, no labels, no logo. The tiles come from one file on our own origin, `/data/map/streets.pmtiles`. No map company gets a request.
+
+1. **One archive.** The file is a [PMTiles](https://github.com/protomaps/PMTiles) v3 archive cut from the Protomaps basemap, which is OpenStreetMap data (ODbL). The edge serves byte ranges of it from `MAP_FILE` (`edge/README.md`). `src/map/pmtiles.ts` reads the header and root directory in 1 request of 16 KB, then 1 request per tile, plus 1 per leaf directory. Each request is a `Range` header and nothing else: no cookie, no Referer, no query.
+2. **Which tiles.** `cover()` in `src/map/geo.ts` picks them from the network circle in the readout, `geo.lat`, `geo.lon` and `geo.radiusKm`, which the edge worked out itself. The area is 2.6 times the radius across and never under 20 km, at the deepest zoom where that is 3 tiles wide or fewer. That's 16 tiles at most. A circle over 1,500 km in radius gets no map: a circle that size isn't round on a flat map.
+3. **The circle is to scale.** The dashed ring is `geo.radiusKm` on the map, then the timing result. The view zooms so the ring keeps its place on the stage.
+4. **"Show me exactly".** The press asks for finer tiles of the same network circle, 49 at most, before the browser has answered, so those requests can't depend on the answer. The position then moves the view over tiles the page already holds and the pin sits at the centre. `pin()` in `src/map/index.ts` can't reach the archive, and `tests/hosts.test.ts` fails if that changes. A position off the tiles would need new tiles, and asking for them would say where it is, so the real map steps aside and the particle streets come back.
+5. **No.** The circle stays where it was.
+6. **When tiles fail.** A 404, a file that isn't an archive, one missing tile: the canvas never shows and the made-up particle streets stay, as before.
+
+When the map is up, the particles gather on the real roads in view (`src/map/streets.ts`). With no road in view they trace the circle.
+
+No dependency was added. The 2 readers are about 250 lines, and they need no worker and no change to the edge's Content-Security-Policy. `DecompressionStream` unzips the tiles.
+
+### Making the archive
+
+The repo holds no map data. Dev, preview and the tests use a made-up grid (`scripts/fixture-map.ts`), so in dev the OpenStreetMap credit line sits over streets that aren't OpenStreetMap's.
+
+```sh
+go install github.com/protomaps/go-pmtiles@latest
+go-pmtiles extract https://build.protomaps.com/<yyyymmdd>.pmtiles streets.pmtiles --maxzoom=12
+```
+
+Sizes of the whole planet from the 2026-12-17 build, by `--dry-run`: 3.8 GB to zoom 10, 8.2 GB to zoom 11, 18 GB to zoom 12, 36 GB to zoom 13. The page reads the deepest zoom from the archive's header and adapts. Around a large city, the first 9 tiles at zoom 10 were 673 KB on the wire and the 36 finer tiles at zoom 12 were 1.4 MB.
+
+To see real streets in dev, cut a small box and point a Playwright route or a local edge at it:
+
+```sh
+go-pmtiles extract https://build.protomaps.com/<yyyymmdd>.pmtiles real.pmtiles --bbox=-97.5,32.2,-96.1,33.4 --maxzoom=13
+```
 
 ## Fonts
 

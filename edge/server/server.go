@@ -44,6 +44,7 @@ func Handler(c Config, lg *reqlog.Log) http.Handler {
 	c.Store.Register(mux)
 	mux.Handle("/api/", http.NotFoundHandler())
 	mux.Handle(trackersPrefix, trackers(c.TrackersDir))
+	mux.Handle(mapPath, mapArchive(c.MapFile))
 	mux.Handle("/", static(c.StaticDir))
 	policy, next := c.dnsHandler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
