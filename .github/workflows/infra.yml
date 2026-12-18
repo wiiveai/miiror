@@ -69,3 +69,9 @@ jobs:
 
       - name: miiror-log-ttl prunes the request log while the edge is down
         run: bash tests/log_ttl_test.sh
+
+      # The plan-time test reads the timing config as text. This runs it.
+      - name: The timing servers answer an empty 204 to the page's origin and log nothing
+        run: |
+          command -v nginx >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q nginx; }
+          bash tests/timing_nginx_test.sh

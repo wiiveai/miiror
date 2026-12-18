@@ -240,11 +240,21 @@ Each zone gets 1 VM, a static IPv4 and IPv6 address, and a subnet (`10.10.1.0/24
 
 This is the machines only. What runs on them, how it gets there and which `miiror.com` names point at them is a later ticket.
 
+Cost: each VM is billed all month whether or not anyone visits. Roughly 7 to 9 USD a month for the e2-micro (it varies by region), about 1 for the disk and about 4 for the IPv4 address. Call it 12 to 14 USD a month for each zone in the list, before traffic. These are list prices from memory, so check Google's price list before adding zones.
+
 ## Timing servers
 
 `run.tf` makes `miiror-timing`, a Cloud Run service, in 9 regions: `us-west1`, `us-central1`, `us-east4`, `europe-west1`, `europe-north1`, `asia-northeast1`, `asia-southeast1`, `southamerica-east1` and `australia-southeast1`. Each answers `GET /t` with an empty 204 and the header `Access-Control-Allow-Origin: https://<domain>`. Everything else is a 404. The page times them from your browser (`web/README.md`, "Region timing").
 
-The service is stock nginx, pinned by digest, with the config in `files/timing-nginx.conf.tftpl`. It scales to 0, so it costs nothing while nobody visits.
+The service is stock nginx, pinned by digest, with the config in `files/timing-nginx.conf.tftpl`. `tests/timing_nginx_test.sh` runs that config in a real nginx and checks the answers.
+
+### Cost
+
+Check these against Google's price list before the first apply. They are list prices for request-based billing, from memory.
+
+- **Idle: 0.** Every service scales to 0 and nothing is billed while no request is in flight. The domain mappings and their certificates are free.
+- **Normal use: about 0.** One visit makes 21 requests (3 to each of 7 regions), each a few milliseconds of CPU. The project's free allowance is 2 million requests and 180,000 vCPU-seconds a month, which is about 95,000 visits. Past that, requests cost about 0.40 USD a million: 100,000 more visits is under 1 USD.
+- **Under abuse: not 0, and not capped by a budget.** The endpoint is public and anyone can call it in a loop. What caps it is `max_instance_count = 2`: at most 2 instances a region, 18 in all. If someone kept all 18 busy for a month, CPU and memory would come to roughly 1,100 USD, and each instance can serve thousands of requests a second at 0.40 USD a million on top. Nothing in this repo alerts on that. Before `timing_names` is set, add a billing budget with an alert on the project by hand (a budget lives on the billing account, which this code doesn't manage), and lower `max_instance_count` to 1 if 2 is more than the page needs.
 
 What keeps rule 2:
 
@@ -280,5 +290,6 @@ tofu test
 bash tests/static_checks.sh   # no load balancer or CDN, no IAM grant beyond the 9 listed, no logs (and Cloud Run's are dropped), no key, the unit keeps what the SYN capture needs
 bash tests/deploy_test.sh     # miiror-deploy: hashes, health check, rollback
 bash tests/log_ttl_test.sh    # miiror-log-ttl: prunes while the edge is down
+bash tests/timing_nginx_test.sh  # the timing servers' nginx config, in a real nginx: 204, one origin, no cookie, no log
 shellcheck files/*.sh tests/*.sh
 ```
