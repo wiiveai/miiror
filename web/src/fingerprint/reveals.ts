@@ -21,7 +21,7 @@ function core(S: Signals, readout: Readout | null, fp: Fingerprint, dns?: string
     org && ['network owner', `You're on ${esc(org)}'s network.`, 'We look up who owns your network address. It only shows when the owner is a company or a university.', 'NO PROMPT'],
     dns && ['DNS provider', `${esc(dns)} sees every site you visit.`, `Your DNS provider. We hand your browser a one-time address and watch which resolver comes asking for it.${src ? ` We name its network from ${esc(src)}.` : ''}`, 'NO PROMPT'],
     fp.incognito
-      ? ['private window', "You're in a private window. It didn't hide any of this.", `A private window gets a small storage allowance, and your browser tells any page the number. Yours is ${gb(fp.incognito.quota)}.`, 'NO PROMPT']
+      ? ['private window', "You're in a private window. It didn't hide any of this.", `A private window gets a small storage allowance, and your browser tells any page the number. Yours is ${gb(fp.incognito.quota)}. A small disk gives a low number in a normal window too, so this is a guess.`, 'A GUESS']
       : ['incognito', "Incognito wouldn't have hidden any of this.", 'Private windows clear cookies when you close them. Almost everything on this page comes from somewhere else.', 'NO PROMPT'],
     fp.apps.length && ['installed apps', `You have ${fp.apps.join(' and ')} installed.`, 'Those apps bring their own fonts. We measured how wide a line of text renders, and several of their fonts answered. Fonts can be installed without the app, but rarely that many.', 'NO PROMPT'],
     fp.chromium && S.battery && ['battery', `Battery ${Math.round(S.battery.level * 100)}%. ${S.battery.charging ? 'Charging.' : 'On battery.'}`, 'Chrome hands this to any page that asks.', 'CHROME ONLY'],
