@@ -210,8 +210,6 @@ for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
     });
     const errors = await open(page);
     expect(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches && !document.createElement('canvas').getContext('webgl'))).toBe(true);
-    // The policy is in force: it has no 'unsafe-eval', so this throws.
-    expect(await page.evaluate(() => { try { new Function('1'); return 'ran'; } catch { return 'blocked'; } })).toBe('blocked');
     const seen = requests(page);
     await drop(page, 'facebook-export.zip', zip);
     await expectList(page);
@@ -222,5 +220,13 @@ for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
     expect(seen, 'requests while the file was read').toEqual([]);
     // Answering the document from the test cuts the dev server's own reload socket. That is the harness, not the page.
     expect(errors.filter((e) => !/webgl|websocket|vite/i.test(e))).toEqual([]);
+    // Last, show the policy was in force all along: it allows no inline script, so this one must not run.
+    const ran = await page.evaluate(() => {
+      const s = document.createElement('script');
+      s.textContent = 'window.inlineRan = 1';
+      document.head.append(s);
+      return (window as unknown as { inlineRan?: number }).inlineRan ?? 0;
+    });
+    expect(ran, 'an inline script ran, so the policy was not applied').toBe(0);
   });
 }
