@@ -22,8 +22,11 @@ async function open(page: Page) {
   await page.route(/^https:\/\/[0-9a-f]{40}\.d\.localhost\/x$/, (route) => route.fulfill({ status: 204 }));
   await page.goto('/');
   await expect(page.locator('#log .row.id')).toBeVisible({ timeout: 15000 });
-  await page.locator('#s8').evaluate((el) => el.scrollIntoView({ block: 'center' }));
-  await expect(page.locator('.metabox')).toHaveAttribute('data-ready', '1', { timeout: 15000 });
+  // Sections above 08 finish loading after the first scroll and move it, so scroll again until the worker answers.
+  await expect(async () => {
+    await page.locator('#s8').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await expect(page.locator('.metabox')).toHaveAttribute('data-ready', '1', { timeout: 1500 });
+  }).toPass({ timeout: 15000 });
   await page.waitForLoadState('networkidle');
   return errors;
 }
