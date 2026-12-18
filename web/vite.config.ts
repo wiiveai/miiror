@@ -5,6 +5,7 @@ import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { fixtureTrackers } from './scripts/fixture-trackers.ts';
 import { fixtureLive } from './fixtures/live.ts';
+import { fixtureTiming } from './fixtures/timing.ts';
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
@@ -38,28 +39,6 @@ function fontsWhenPresent(): Plugin {
       if (!dev || !id.split('?')[0].endsWith('/styles/fonts.css')) return null;
       return existsSync(here('./public/fonts/ApercuPro-Regular.otf')) ? null : { code: '', map: null };
     },
-  };
-}
-
-/**
- * Dev and preview stand in for the timing servers: GET /t/<region> answers an empty 204 after a made-up delay.
- * The delays are roughly what Dallas, the fixture readout's city, would see. On miiror.com the page asks the real ones.
- */
-const DEV_DELAYS_MS: Record<string, number> = {
-  'us-central1': 24, 'us-east4': 38, 'us-west1': 52, 'europe-west1': 118, 'europe-north1': 142, 'asia-northeast1': 150, 'asia-southeast1': 230,
-};
-function fixtureTiming(): Plugin {
-  const serve = (req: IncomingMessage, res: ServerResponse, next: () => void) => {
-    const m = /^\/t\/([a-z0-9-]+)$/.exec((req.url ?? '').split('?')[0]);
-    if (!m) return next();
-    const delay = DEV_DELAYS_MS[m[1]];
-    if (delay == null) { res.statusCode = 404; res.end(); return; }
-    setTimeout(() => { res.statusCode = 204; res.setHeader('Cache-Control', 'no-store'); res.end(); }, delay);
-  };
-  return {
-    name: 'miiror-fixture-timing',
-    configureServer(server) { server.middlewares.use(serve); },
-    configurePreviewServer(server) { server.middlewares.use(serve); },
   };
 }
 

@@ -12,7 +12,7 @@ export interface Player {
 
 /** The small replay of the visit in section 06. It stands in until rrweb lands. */
 export function createPlayer(rec: Recorder, secs: HTMLElement[], dwell: Record<string, number>, toast: Toast): Player {
-  const mini = $<HTMLCanvasElement>('#mini'), mc = mini.getContext('2d')!, tl = $('#tl'), bar = $('i', tl), moments = $('#moments');
+  const mini = $<HTMLCanvasElement>('#mini'), mc = mini.getContext('2d') as CanvasRenderingContext2D | null, tl = $('#tl'), bar = $('i', tl), moments = $('#moments');
   const docH = () => document.documentElement.scrollHeight;
   let playing = false;
 
@@ -27,6 +27,7 @@ export function createPlayer(rec: Recorder, secs: HTMLElement[], dwell: Record<s
   }
 
   function draw(idx = rec.pts.length - 1, arr: Point[] = rec.pts) {
+    if (!mc) return; // no 2D canvas: the moments list still shows the visit
     const w = mini.width, h = mini.height, dh = docH(), fg = document.documentElement.classList.contains('light') ? '10,10,12' : '242,242,244';
     mc.clearRect(0, 0, w, h);
     secs.forEach((s, i) => {
@@ -58,5 +59,5 @@ export function createPlayer(rec: Recorder, secs: HTMLElement[], dwell: Record<s
     })(start);
   });
 
-  return { renderMoments, draw, clear() { mc.clearRect(0, 0, mini.width, mini.height); } };
+  return { renderMoments, draw, clear() { mc?.clearRect(0, 0, mini.width, mini.height); } };
 }

@@ -9,7 +9,7 @@ The miiror.com client: Vite and TypeScript, no framework, nothing loaded from an
 | `pnpm --filter @miiror/web dev` | serves the page with a fixture readout, trace and DNS answer, so it works with no edge |
 | `pnpm --filter @miiror/web build` | typechecks, runs the host test, writes `web/dist` |
 | `pnpm --filter @miiror/web test` | Vitest: signal readers, device ID hash, readout parsing, host rules |
-| `pnpm --filter @miiror/web test:e2e` | Playwright: 1440 x 900 and 390 x 844, all 9 sections |
+| `pnpm --filter @miiror/web test:e2e` | Playwright, 2 projects. `dev`: the dev server, all 9 sections at 1440 x 900 and 390 x 844, broken readouts, no WebGL, reduced motion. `dist`: builds, then serves `web/dist` with the edge's own Content-Security-Policy and fails on any violation |
 | `pnpm --filter @miiror/web gen:readout` | rewrites `src/readout/types.gen.ts` from the contract |
 | `pnpm --filter @miiror/web gen:og` | redraws `public/og.png`, the one image every link preview uses |
 
@@ -17,7 +17,7 @@ The miiror.com client: Vite and TypeScript, no framework, nothing loaded from an
 
 | Path | What |
 |---|---|
-| `src/particles` | the WebGL layer and its 6 shapes |
+| `src/particles` | the WebGL layer and its 6 shapes, and `still.ts`, the 2D layer that stands in when WebGL is missing, lost or won't build |
 | `src/signals` | one file per browser signal, plus the device ID hash |
 | `src/fingerprint` | sections 03 and 04: the 2-read noise check, the 8-part device ID, the reveal rules, the laptop-age table (`machines.ts`) and the rarity estimate (`rarity.ts`) |
 | `src/rarity` | the opt-in count: the one button that sends anything, and all it sends is SHA-256(salt:ID) |
@@ -40,6 +40,8 @@ The miiror.com client: Vite and TypeScript, no framework, nothing loaded from an
 
 The page asks for `/api/readout` once. `src/readout/parse.ts` checks the answer against `contract/readout.schema.json` and drops any field that doesn't fit. A row that needs a missing field is hidden. With no edge at all, the page still runs on what the browser gives it.
 
+`src/readout/sane.ts` then removes what fits the contract but can't be true: a negative radius, a latitude over 90, 0 hops, a place with no dataset named. Nothing is clamped. A value we changed would be a guess with no label.
+
 ## After the readout
 
 `src/live/api.ts` is the only other file that sends anything, and `tests/hosts.test.ts` lists each call it may make.
@@ -54,8 +56,6 @@ The page asks for `/api/readout` once. `src/readout/parse.ts` checks the answer 
 What comes back is drawn on the page and kept in memory. It never goes on the share card, into a URL or into storage.
 
 In dev nothing listens at the one-time name, so that one request fails in the console. The DNS line still shows, from `fixtures/dns.json`.
-
-After a contract change, run `gen:readout`. A test fails until you do.
 
 ## Region timing
 
@@ -76,6 +76,18 @@ With reduced motion the list and the ring appear once, in their end state.
 In dev and preview the server stands in for the regions at `/t/<region>`, with made-up delays.
 
 `fixtures/timings.json` is modelled, because the servers didn't exist when it was written. Once they do, run `node scripts/record-timings.ts <city> <lat> <lon>` from a machine in each city and replace the entries.
+
+After a contract change, run `gen:readout`. A test fails until you do.
+
+## Tests that guard the rules
+
+| File | What fails it |
+|---|---|
+| `tests/hosts.test.ts` | a host that isn't ours, a second caller of `fetch`, any storage API |
+| `tests/guardrails.test.ts` | a new way to send or store, a write to the address bar, a read of the section 06 text outside `replay/typing.ts`, a permission read outside a click, anything on the share card but its fixed words and bare counts |
+| `e2e/built/guardrails.spec.ts` | a real visit to the built page where a request, the URL, storage or the card carries what was typed, the device ID, the employer or an accessibility setting |
+| `e2e/built/csp.spec.ts` | any Content-Security-Policy violation under the policy in `edge/server/server.go` |
+| `tests/workflow.test.ts` | an action in `web.yml` that isn't `actions/*` pinned to a commit |
 
 ## Fonts
 

@@ -1,6 +1,7 @@
 import { $$, reducedMotion } from '../dom';
 import { gauss, mulberry } from './rng';
-import { setupProgram, type Uniforms } from './shader';
+import { openGl, watchContext, type Gl } from './gl';
+import { createStill } from './still';
 import { MODES, genDiffuse, genDust, genFigure, genHeld, genMap, genPrint, type Mode } from './shapes';
 
 export type { Mode } from './shapes';
@@ -25,10 +26,13 @@ export interface Particles {
   start(): void;
 }
 
-/** The fixed WebGL layer behind the page: one pool of points that re-forms into each section's shape. */
+/**
+ * The fixed WebGL layer behind the page: one pool of points that re-forms into each section's shape.
+ * With no WebGL, a lost context or a shader that won't build, the same shapes are drawn still in 2D.
+ * With prefers-reduced-motion nothing drifts, twinkles or follows the pointer, and a new shape fades in over the old one.
+ */
 export function createParticles(cv: HTMLCanvasElement, onRing: (diameterPx: number) => void): Particles {
   const RM = reducedMotion();
-  const gl = cv.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: false });
   let W = innerWidth, H = innerHeight, DPR = Math.min(devicePixelRatio || 1, 2);
   const N = W < 900 ? 11000 : (navigator.hardwareConcurrency || 4) >= 8 ? 30000 : 18000;
   const P = new Float32Array(N * 2), V = new Float32Array(N * 2), SEED = new Float32Array(N), K = new Float32Array(N), OFF = new Float32Array(N * 2), LASTU = new Float32Array(N);
@@ -52,29 +56,49 @@ export function createParticles(cv: HTMLCanvasElement, onRing: (diameterPx: numb
   let stageEl: HTMLElement | null = null, alphaNow = .5;
   let nodes: readonly { x: number; y: number }[] = [];
 
-  let buf: WebGLBuffer | null = null, loc = {} as Uniforms;
-  if (gl) ({ buf, loc } = setupProgram(gl, SEED, P));
+  const html = document.documentElement, still = createStill(cv);
+  let g: Gl | null = openGl(cv, SEED, P);
+  /** The last still frame: what was drawn, and what and where. A change in the first starts a fade. */
+  let lastShape = '', lastKey = '', lastLight = false, lastNow = 0, mix = 1, seedVer = 0;
+  let PREV: Float32Array | null = null;
+  /** Swaps between the WebGL canvas and the 2D one, and forgets the last frame so the next one is drawn in full. */
+  const swap = () => { cv.hidden = !g; still.show(!g); lastShape = lastKey = ''; mix = 1; };
+  swap();
+  watchContext(cv, () => { g = null; swap(); }, () => { g = openGl(cv, SEED, P); swap(); resize(); });
 
   function resize() {
     W = innerWidth; H = innerHeight; DPR = Math.min(devicePixelRatio || 1, 2);
     cv.width = W * DPR; cv.height = H * DPR;
-    if (gl) gl.viewport(0, 0, cv.width, cv.height);
+    if (g) g.gl.viewport(0, 0, cv.width, cv.height);
     $$('.stage').forEach((s) => { const r = s.getBoundingClientRect(); s.style.setProperty('--u', Math.min(r.width, r.height) * .42 + 'px'); });
   }
 
   function frame(now: number) {
     requestAnimationFrame(frame);
-    if (!gl) return;
-    const t = RM ? 0 : now / 1000, sh = SH[mode], m = MODES[wiped || !sh ? 'dust' : mode];
+    // Calm: nothing moves on its own. Each point sits on its target, and the frame is redrawn only when the target changes.
+    const calm = RM || !g, dt = Math.min(100, now - lastNow); lastNow = now;
+    const t = calm ? 0 : now / 1000, sh = SH[mode], m = MODES[wiped || !sh ? 'dust' : mode];
     let cx = W * .5, cy = H * .5, unit = Math.min(W, H) * .4, has = false;
     if (stageEl) { const r = stageEl.getBoundingClientRect(); cx = r.left + r.width / 2; cy = r.top + r.height / 2; unit = Math.min(r.width, r.height) * .42; has = true; }
     const narrow = W < 900;
-    yaw += (((mx < 0 ? W / 2 : mx) - cx) / W * 1.1 - yaw) * .05; pitch += (((my < 0 ? H / 2 : my) - cy) / H * .5 - pitch) * .05;
+    if (calm) { yaw = pitch = 0; zoom = zoomT; ringR = ringT; }
+    else { yaw += (((mx < 0 ? W / 2 : mx) - cx) / W * 1.1 - yaw) * .05; pitch += (((my < 0 ? H / 2 : my) - cy) / H * .5 - pitch) * .05; zoom += (zoomT - zoom) * .04; ringR += (ringT - ringR) * .05; }
     const cyw = Math.cos(yaw), syw = Math.sin(yaw);
-    if (RM) { zoom = zoomT; ringR = ringT; } else { zoom += (zoomT - zoom) * .04; ringR += (ringT - ringR) * .05; }
     const fillN = has && sh ? Math.floor(N * m.fill * (mode === 'figure' ? reveal : 1)) : 0;
-    const R2 = 120 * 120, kind = m.kind;
-    for (let i = 0; i < N; i++) {
+    const R2 = 120 * 120, kind = m.kind, lightOn = html.classList.contains('light');
+    let place = true;
+    if (calm) {
+      const shape = [mode, wiped, has, fillN, zoom, ringR, seedVer].join(), key = [shape, cx, cy, unit, W, H].join();
+      if (shape !== lastShape) {
+        if (lastShape) { if (g) (PREV ??= new Float32Array(N * 2)).set(P); else still.hold(); mix = 0; }
+        lastShape = shape;
+      }
+      place = key !== lastKey;
+      if (!g && !place && mix >= 1 && lightOn === lastLight) return;
+      lastKey = key; lastLight = lightOn;
+      if (mix < 1) mix = Math.min(1, mix + dt / 350);
+    }
+    for (let i = 0; place && i < N; i++) {
       const j = 2 * i, q = 3 * i; let tx: number, ty: number, tele = false;
       if (sh && i < fillN) {
         if (kind === 1) { const x = sh[q], y = sh[q + 1], z = sh[q + 2]; tx = cx + (x * cyw + z * syw) * unit; ty = cy - (y - z * pitch * .5) * unit; }
@@ -93,24 +117,36 @@ export function createParticles(cv: HTMLCanvasElement, onRing: (diameterPx: numb
         tx = DUST[j] * W; const yy = (DUST[j + 1] + t * .006 * (.4 + SEED[i])) % 1; ty = yy * H * 1.1 - H * .05;
         if (Math.abs(ty - P[j + 1]) > H * .8) tele = true;
       }
-      if (RM || tele) { P[j] = tx; P[j + 1] = ty; V[j] = V[j + 1] = 0; continue; }
+      if (calm || tele) { P[j] = tx; P[j + 1] = ty; V[j] = V[j + 1] = 0; continue; }
       let vx = V[j] + (tx - P[j]) * K[i], vy = V[j + 1] + (ty - P[j + 1]) * K[i];
       const dx = P[j] - mx, dy = P[j + 1] - my, d2 = dx * dx + dy * dy;
       if (d2 < R2 && d2 > 1) { const f = (1 - d2 / R2) * 1.7 / Math.sqrt(d2); vx += dx * f; vy += dy * f; }
       vx += Math.sin(t * 1.3 + SEED[i] * 50) * .03; vy += Math.cos(t * 1.1 + SEED[i] * 70) * .03;
       V[j] = vx *= .84; V[j + 1] = vy *= .84; P[j] += vx; P[j + 1] += vy;
     }
-    alphaNow += (m.alpha * (narrow && has ? (light > .5 ? .3 : .5) : 1) - alphaNow) * .06;
-    light += ((document.documentElement.classList.contains('light') ? 1 : 0) - light) * .06;
     const mapOn = mode === 'map' && has && !!sh;
     if (mapOn) onRing(ringR * unit * 2);
+    if (!g) {
+      still.paint(P, SEED, N, {
+        w: W, h: H, dpr: DPR, light: lightOn, alpha: m.alpha * (narrow && has ? (lightOn ? .3 : .5) : 1), size: m.size, formed: m.kind !== 0,
+        ring: mapOn && !wiped ? { x: cx, y: cy, r: ringR * unit } : null,
+      }, mix);
+      return;
+    }
+    const { gl, buf, loc } = g;
+    alphaNow += (m.alpha * (narrow && has ? (light > .5 ? .3 : .5) : 1) - alphaNow) * .06;
+    light += ((lightOn ? 1 : 0) - light) * .06;
     gl.blendFunc(gl.ONE, light > .5 ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, P);
     gl.uniform2f(loc.u_res, W, H); gl.uniform1f(loc.u_time, t); gl.uniform1f(loc.u_ft, t % 600); gl.uniform1f(loc.u_dpr, DPR); gl.uniform1f(loc.u_size, m.size);
-    gl.uniform1f(loc.u_alpha, alphaNow * (light > .5 ? (m.kind ? 1.5 : .5) : 1)); gl.uniform1f(loc.u_light, light);
+    gl.uniform1f(loc.u_light, light);
     gl.uniform4f(loc.u_ring, cx, cy, ringR * unit, mapOn && !wiped ? 1 : 0);
-    gl.drawArrays(gl.POINTS, 0, N);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    const alpha = alphaNow * (light > .5 ? (m.kind ? 1.5 : .5) : 1);
+    const draw = (pos: Float32Array, a: number) => { gl.bufferSubData(gl.ARRAY_BUFFER, 0, pos); gl.uniform1f(loc.u_alpha, a); gl.drawArrays(gl.POINTS, 0, N); };
+    // Reduced motion: the old shape fades out where it stood while the new one fades in.
+    if (calm && mix < 1 && PREV) draw(PREV, alpha * (1 - mix));
+    draw(P, calm && PREV ? alpha * mix : alpha);
   }
 
   return {
@@ -119,8 +155,8 @@ export function createParticles(cv: HTMLCanvasElement, onRing: (diameterPx: numb
     setMap(ring, z) { ringT = ring; zoomT = z; },
     setPointer(x, y) { mx = x; my = y; },
     setNodes(next) { nodes = next.slice(); if (nodes.length) SH.diffuse = genDiffuse(mulberry(5), N, nodes.length); else delete SH.diffuse; },
-    setSeed(seed) { SH.print = genPrint(mulberry(seed), N, seed); SH.map = genMap(mulberry(seed ^ 99), N); },
-    puff(s = 12) { if (RM) return; for (let i = 0; i < N * 2; i++) V[i] += (Math.random() - .5) * s; },
+    setSeed(seed) { SH.print = genPrint(mulberry(seed), N, seed); SH.map = genMap(mulberry(seed ^ 99), N); seedVer++; },
+    puff(s = 12) { if (RM || !g) return; for (let i = 0; i < N * 2; i++) V[i] += (Math.random() - .5) * s; },
     wipe() { wiped = true; },
     resize,
     start() { addEventListener('resize', resize); resize(); requestAnimationFrame(frame); },

@@ -16,21 +16,35 @@ void main(){ float r=length(gl_PointCoord-0.5); if(r>0.5) discard; float a=smoot
 const UNIFORMS = ['u_res', 'u_time', 'u_ft', 'u_dpr', 'u_size', 'u_alpha', 'u_light', 'u_ring'] as const;
 export type Uniforms = Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null>;
 
-/** Compiles the point program and binds the two attribute buffers. Returns the buffer the frame loop rewrites. */
-export function setupProgram(gl: WebGLRenderingContext, seeds: Float32Array, positions: Float32Array): { buf: WebGLBuffer | null; loc: Uniforms } {
-  const sh = (type: number, src: string) => { const s = gl.createShader(type)!; gl.shaderSource(s, src); gl.compileShader(s); return s; };
-  const prog = gl.createProgram()!;
-  gl.attachShader(prog, sh(gl.VERTEX_SHADER, VERTEX));
-  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAGMENT));
+export interface Program { buf: WebGLBuffer; loc: Uniforms }
+
+/**
+ * Compiles the point program and binds the two attribute buffers. Returns the buffer the frame loop rewrites.
+ * Null when a shader won't compile, the program won't link or the context is already lost.
+ * The caller then draws the still fallback, so nothing is logged and nothing throws.
+ */
+export function setupProgram(gl: WebGLRenderingContext, seeds: Float32Array, positions: Float32Array): Program | null {
+  const prog = gl.createProgram();
+  if (!prog) return null;
+  for (const [type, src] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]] as const) {
+    const s = gl.createShader(type);
+    if (!s) return null;
+    gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) return null;
+    gl.attachShader(prog, s);
+  }
   gl.linkProgram(prog);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) console.error('miiror shader', gl.getProgramInfoLog(prog));
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
   gl.useProgram(prog);
-  const sb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, sb); gl.bufferData(gl.ARRAY_BUFFER, seeds, gl.STATIC_DRAW);
-  const ls = gl.getAttribLocation(prog, 'a_seed'); gl.enableVertexAttribArray(ls); gl.vertexAttribPointer(ls, 1, gl.FLOAT, false, 0, 0);
-  const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, positions, gl.DYNAMIC_DRAW);
-  const lp = gl.getAttribLocation(prog, 'a_pos'); gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 2, gl.FLOAT, false, 0, 0);
+  const ls = gl.getAttribLocation(prog, 'a_seed'), lp = gl.getAttribLocation(prog, 'a_pos');
+  const sb = gl.createBuffer(), buf = gl.createBuffer();
+  if (ls < 0 || lp < 0 || !sb || !buf) return null;
+  gl.bindBuffer(gl.ARRAY_BUFFER, sb); gl.bufferData(gl.ARRAY_BUFFER, seeds, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(ls); gl.vertexAttribPointer(ls, 1, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, positions, gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 2, gl.FLOAT, false, 0, 0);
   const loc = {} as Uniforms;
   for (const u of UNIFORMS) loc[u] = gl.getUniformLocation(prog, u);
   gl.enable(gl.BLEND); gl.clearColor(0, 0, 0, 0);
-  return { buf, loc };
+  return gl.isContextLost() ? null : { buf, loc };
 }
