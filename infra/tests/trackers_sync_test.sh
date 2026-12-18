@@ -141,11 +141,11 @@ sync
 
 # 7. A snapshot is checked before it replaces the one on the VM. Each of
 #    these is refused, and the last good snapshot keeps being served.
-cp -r "$dest" "$work/good"
-cp -r "$remote" "$work/remote.good"
+cp -R "$dest" "$work/good"
+cp -R "$remote" "$work/remote.good"
 restore() {
   rm -rf "$remote"
-  cp -r "$work/remote.good" "$remote"
+  cp -R "$work/remote.good" "$remote"
 }
 
 # 7a. An upload caught halfway: the list is there, a file it names is not.
