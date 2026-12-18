@@ -128,7 +128,8 @@ html.light .btn:not(.ghost){background:var(--ink);color:#fff}
 
 /* 06 */
 .replay{display:grid;grid-template-columns:auto minmax(0,1fr);gap:28px;margin-top:2.4rem;align-items:start}
-#mini{width:230px;height:400px;border:1px solid var(--line);border-radius:10px;background:var(--panel);display:block}
+#mini{width:230px;height:400px;border:1px solid var(--line);border-radius:10px;background:var(--panel);display:block;overflow:hidden;position:relative}
+#mini .replayer-wrapper{pointer-events:none}
 .tl{height:3px;background:var(--line);margin-top:12px;position:relative;border-radius:2px}
 .tl i{position:absolute;left:0;top:0;bottom:0;background:var(--fg);border-radius:2px;width:0}
 .tl u{position:absolute;top:-4px;width:2px;height:11px;background:var(--fg);opacity:.6}

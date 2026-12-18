@@ -6,6 +6,7 @@ import { createParticles } from './particles';
 import { finishFingerprint } from './fingerprint';
 import { fetchReadout } from './readout/fetch';
 import { createRecorder } from './replay/recorder';
+import { startRr } from './replay/rr';
 import type { Ctx, Section } from './sections/ctx';
 import { footer } from './sections/footer';
 import { s01 } from './sections/s01';
@@ -31,6 +32,7 @@ const toast = createToast(), hud = createHud(), rail = createRail(secs);
 const particles = createParticles($<HTMLCanvasElement>('#gl'), sizeRing);
 
 // The recording starts with the page. It's held in memory here and goes nowhere.
+startRr();
 let onMark = () => {};
 const recorder = createRecorder({
   secs,
