@@ -110,8 +110,9 @@ WantedBy=timers.target
 MIIROR_EOF
 
 # The tracker snapshot behind section 05. The trackers workflow uploads a new
-# one to the bucket once a week. miiror-deploy copies it with the other
-# datasets, and this timer copies it on the days with no deploy.
+# one to the bucket once a week. miiror-deploy runs this script on each deploy,
+# and this timer runs it on the days with no deploy. It checks the copy against
+# the snapshot's list of hashes before it replaces the one being served.
 cat > /usr/local/bin/miiror-trackers-sync <<'MIIROR_EOF'
 ${trackers_sync_script}
 MIIROR_EOF

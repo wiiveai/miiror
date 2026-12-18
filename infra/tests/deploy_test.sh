@@ -17,6 +17,8 @@ export MIIROR_ROOT="$work/opt"
 export MIIROR_ACME_DIR="$work/acme"
 export MIIROR_DEPLOY_ENV="$work/deploy.env"
 export MIIROR_HEALTH_TRIES=4
+# The deploy runs the tracker sync as it is in this repo.
+export MIIROR_TRACKERS_SYNC="$work/bin/miiror-trackers-sync"
 export FAKE_BUCKET="$work/bucket"
 export FAKE_LOG="$work/calls.log"
 domain=miiror.example
@@ -27,10 +29,12 @@ printf 'MIIROR_BUCKET=fake\nMIIROR_DOMAIN=%s\n' "$domain" >"$MIIROR_DEPLOY_ENV"
 
 cat >"$work/bin/gcloud" <<'STUB'
 #!/bin/bash
-# gcloud storage cp <src>... <dir>/   and   gcloud storage rsync ... <src> <dst>
+# gcloud storage cp <src>... <dir>/,   gcloud storage rsync ... <src> <dst>
+# and   gcloud storage ls <object>
 set -euo pipefail
 [[ "$1" == storage ]]
 case "$2" in
+  ls) [[ -e "$FAKE_BUCKET/${3#gs://fake/}" ]] ;;
   cp)
     shift 2
     dst="${*: -1}"
@@ -70,6 +74,7 @@ esac
 STUB
 
 printf '#!/bin/bash\nexit 0\n' >"$work/bin/sleep"
+cp "$(dirname "$script")/miiror-trackers-sync.sh" "$work/bin/miiror-trackers-sync"
 chmod +x "$work/bin/"*
 export PATH="$work/bin:$PATH"
 
@@ -138,7 +143,16 @@ grep -q '^GEO_DIR=/opt/miiror/datasets/geo$' "$(dirname "$script")/startup.sh.tf
 #     outside the release, readable by the edge's user. Every site is made up.
 mkdir -p "$FAKE_BUCKET/datasets/trackers/ne"
 echo '{"line":"Tracker data: Example, CC BY 4.0."}' >"$FAKE_BUCKET/datasets/trackers/_meta.json"
+echo '["news.example"]' >"$FAKE_BUCKET/datasets/trackers/_sites.json"
+echo '{}' >"$FAKE_BUCKET/datasets/trackers/_top.json"
 echo '{"site":"news.example","companies":[]}' >"$FAKE_BUCKET/datasets/trackers/ne/news.example.json"
+# The list of hashes the upload job of trackers.yml writes.
+tracker_sums() {
+  rm -f "$FAKE_BUCKET/datasets/trackers/_sha256sums"
+  (cd "$FAKE_BUCKET/datasets/trackers" && find . -type f -printf '%P\0' | LC_ALL=C sort -z | xargs -0 sha256sum >"$work/sums")
+  mv "$work/sums" "$FAKE_BUCKET/datasets/trackers/_sha256sums"
+}
+tracker_sums
 chmod -R go-rwx "$FAKE_BUCKET/datasets"
 
 # 3. A file that doesn't match its hash is not installed, and the edge that is
@@ -160,6 +174,21 @@ second="$id"
   fail "a deploy must copy the tracker snapshot to datasets/trackers"
 [[ "$(stat -c %a "$MIIROR_ROOT/datasets/trackers/ne/news.example.json")" == 644 ]] || fail "the snapshot must be readable by the edge's user"
 [[ ! -e "$MIIROR_ROOT/current/web/data" && ! -e "$MIIROR_ROOT/current/trackers" ]] || fail "the snapshot must stay outside the release"
+[[ "$(cat "$MIIROR_ROOT/datasets/geo/tor.txt" 2>/dev/null)" == "192.0.2.77" ]] || fail "copying the snapshot must leave datasets/geo in place"
+
+# 4b. A snapshot that doesn't match its hashes is not copied by a deploy, in
+#     whole or in part. The deploy still goes live, with the last good one.
+echo '{"site":"news.example","companies":[{"company":"Changed"}]}' >"$FAKE_BUCKET/datasets/trackers/ne/news.example.json"
+echo '{"site":"half.example","companies":[]}' >"$FAKE_BUCKET/datasets/trackers/ne/half.example.json"
+publish good
+deploy "$id" "$edge_sum" "$web_sum"
+second="$id"
+[[ $status -eq 0 && "$(live)" == "$second" ]] || fail "a bad tracker snapshot must not stop a deploy, got $status"
+grep -q "no tracker snapshot copied" "$work/out.log" || fail "a deploy must say the snapshot was not copied"
+[[ "$(cat "$MIIROR_ROOT/datasets/trackers/ne/news.example.json")" == '{"site":"news.example","companies":[]}' ]] || fail "a deploy must keep the last good snapshot when the new one fails its hashes"
+[[ ! -e "$MIIROR_ROOT/datasets/trackers/ne/half.example.json" ]] || fail "a deploy must not copy part of a snapshot that fails its hashes"
+tracker_sums
+chmod -R go-rwx "$FAKE_BUCKET/datasets"
 
 # 5. A release whose edge doesn't answer is rolled back.
 publish bad

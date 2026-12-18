@@ -90,6 +90,15 @@ jobs:
             exit 1
           fi
           echo "$(find snapshot -type f | wc -l) files"
+      # One line per file: its SHA-256 and its name. The VM copies the snapshot to one side and swaps it in
+      # only when every file is there and matches this list, so a copy made halfway through an upload, or
+      # one that lost a file, is never served. The edge does not serve the list itself.
+      - name: List the hashes
+        run: |
+          cd snapshot
+          find . -type f -printf '%P\0' | LC_ALL=C sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/sha256sums"
+          mv "$RUNNER_TEMP/sha256sums" _sha256sums
+          echo "$(wc -l < _sha256sums) hashes"
       # Workload Identity Federation with the runner's own gcloud, as in deploy.yml. The file it writes is
       # not a key: it tells gcloud to trade this job's GitHub OIDC token for a Google token that lasts 1 hour.
       - name: Authenticate to Google Cloud

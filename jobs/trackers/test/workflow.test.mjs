@@ -21,6 +21,10 @@ test("the workflow uses only GitHub's own actions, each pinned to a commit", asy
   // The snapshot goes to datasets/trackers/ in the bucket, from a job that holds the token and runs no repo code.
   const publish = yml.slice(yml.indexOf('\n  publish:'));
   assert.match(publish, /gcloud storage rsync --recursive --delete-unmatched-destination-objects snapshot "gs:\/\/\$BUCKET\/datasets\/trackers"/);
+  // The list of hashes the VM checks is made after the names are checked and before anything is uploaded.
+  const [check, sums, upload] = ['name: Check the snapshot', "xargs -0 sha256sum > \"$RUNNER_TEMP/sha256sums\"", 'name: Upload to the bucket'].map(t => publish.indexOf(t));
+  assert.ok(check > 0 && check < sums && sums < upload, 'check the names, list the hashes, then upload');
+  assert.match(publish, /mv "\$RUNNER_TEMP\/sha256sums" _sha256sums/);
   assert.match(publish, /github\.ref == 'refs\/heads\/main'/);
   assert.match(publish, /vars\.GCP_TRACKERS_SERVICE_ACCOUNT/);
   assert.doesNotMatch(publish, /actions\/checkout|pnpm|node /);

@@ -69,8 +69,9 @@ Datasets live in `/opt/miiror/datasets`, shared by every release. A rollback doe
 Section 05 reads the snapshot `jobs/trackers` builds. It is data, not code, so it travels on its own:
 
 1. `.github/workflows/trackers.yml` builds it once a week and uploads it to `datasets/trackers/` in the bucket. The upload job runs no code from the repo. It gets a token for its own account, `miiror-trackers`, which only `.github/workflows/trackers.yml` on `main` can act as. That account can create, replace, delete and list objects under `datasets/trackers/` and nothing else: it can't deploy, can't reach the VM and can't read the fonts.
-2. On the VM, `miiror-deploy` copies `datasets/` on every deploy, and `miiror-trackers-sync.timer` runs `miiror-trackers-sync` once a day, around 05:40 UTC, to copy `datasets/trackers/` on the days between. Both make the VM's folder equal to the bucket's.
-3. The edge serves `/opt/miiror/datasets/trackers` at `/data/trackers/` (`TRACKERS_DIR`). It reads from disk on each request, so nothing restarts.
+2. The upload job writes `_sha256sums` beside the snapshot: one line per file, its SHA-256 and its name.
+3. On the VM, `miiror-trackers-sync` copies `datasets/trackers/` to a folder beside the live one and checks it against `_sha256sums`. It swaps the copy in only when every listed file is there with its hash, no other file is, and every name is one the edge serves. Anything else, such as a copy made halfway through an upload, exits 65 and the snapshot already on the VM stays. `miiror-deploy` runs it on every deploy, and a snapshot that fails the check does not stop the deploy. `miiror-trackers-sync.timer` runs it once a day, around 05:40 UTC, for the days between.
+4. The edge serves `/opt/miiror/datasets/trackers` at `/data/trackers/` (`TRACKERS_DIR`). It reads from disk on each request, so nothing restarts.
 
 Until the first upload there is no snapshot: the edge answers 404 there and the page names no company. To copy a new snapshot now: `sudo systemctl start miiror-trackers-sync`.
 
