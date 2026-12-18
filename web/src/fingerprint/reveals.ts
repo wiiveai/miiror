@@ -11,15 +11,15 @@ export type Say = [key: string, quote: string, how: string, tag: string];
 type Maybe = Say | false | 0 | '' | null | undefined;
 
 /** The 6 reveals, in order. One that fails its rule is left out, except incognito, which falls back, and the age, which always shows as a guess. */
-function core(S: Signals, readout: Readout | null, fp: Fingerprint): Maybe[] {
-  const org = employer(readout), dns = readout?.dns?.provider;
+function core(S: Signals, readout: Readout | null, fp: Fingerprint, dns?: string | null): Maybe[] {
+  const org = employer(readout), src = readout?.geo?.source;
   const years = fp.age?.years ?? S.age;
   const ageHow = fp.age?.from === 'chip'
     ? `Your graphics chip gives its name as ${esc(S.gpu)}. Laptops with that chip first shipped in ${fp.age.year}. Yours could be newer.`
     : `We ran a ${Math.round(S.benchMs)} ms speed test on your processor while you read the headline, and set it against ${MACHINES.length} laptops we know the age of.`;
   return [
     org && ['network owner', `You're on ${esc(org)}'s network.`, 'We look up who owns your network address. It only shows when the owner is a company or a university.', 'NO PROMPT'],
-    dns && ['DNS provider', `${esc(dns)} sees every site you visit.`, 'Your DNS provider. We hand your browser a one-time address and watch which resolver comes asking for it.', 'NO PROMPT'],
+    dns && ['DNS provider', `${esc(dns)} sees every site you visit.`, `Your DNS provider. We hand your browser a one-time address and watch which resolver comes asking for it.${src ? ` We name its network from ${esc(src)}.` : ''}`, 'NO PROMPT'],
     fp.incognito
       ? ['private window', "You're in a private window. It didn't hide any of this.", `A private window gets a small storage allowance, and your browser tells any page the number. Yours is ${gb(fp.incognito.quota)}.`, 'NO PROMPT']
       : ['incognito', "Incognito wouldn't have hidden any of this.", 'Private windows clear cookies when you close them. Almost everything on this page comes from somewhere else.', 'NO PROMPT'],
@@ -42,6 +42,6 @@ function backups(S: Signals, fp: Fingerprint): Maybe[] {
 }
 
 /** 03 Reveals: 6 lines at most. `quote` and `how` are HTML, so every value in them is escaped. */
-export function reveals(S: Signals, readout: Readout | null, fp: Fingerprint = EMPTY): Say[] {
-  return [...core(S, readout, fp), ...backups(S, fp)].filter((s): s is Say => !!s).slice(0, 6);
+export function reveals(S: Signals, readout: Readout | null, fp: Fingerprint = EMPTY, dns?: string | null): Say[] {
+  return [...core(S, readout, fp, dns), ...backups(S, fp)].filter((s): s is Say => !!s).slice(0, 6);
 }

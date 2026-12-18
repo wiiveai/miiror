@@ -1,6 +1,7 @@
 import './styles/fonts.css';
 import './styles/main.css';
 import { $, $$ } from './dom';
+import { live } from './live';
 import { createParticles } from './particles';
 import { finishFingerprint } from './fingerprint';
 import { fetchReadout } from './readout/fetch';
@@ -41,7 +42,7 @@ const recorder = createRecorder({
 const hesitation = createHesitation(recorder);
 particles.start();
 
-// One request, then everything else is read from the browser itself.
+// One request for the readout. src/live makes the few that follow it. Everything else is read from the browser itself.
 const { readout, at: readoutAt } = await fetchReadout();
 const signals = collectSignals();
 await finishFingerprint(signals, readout);
@@ -53,6 +54,7 @@ onMark = replay.onMark;
 const sections: Record<string, Section> = {
   s1: s01(ctx), s2: s02(ctx), s3: s03(ctx), s4: s04(ctx), s5: s05(ctx), s6: replay, s7: s07(ctx), s8: s08(), s9: s09(ctx),
 };
+live(ctx, sections);
 footer(ctx, Object.values(sections).flatMap((s) => (s.wipe ? [s.wipe] : [])));
 
 particles.resize();
