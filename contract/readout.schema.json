@@ -30,8 +30,10 @@
       "match": { "type": "boolean" } } },
     "h2": { "type": "object", "additionalProperties": false, "properties": { "fingerprint": { "type": "string" } } },
     "tcp": { "type": "object", "additionalProperties": false, "properties": {
-      "os": { "type": "string" }, "hops": { "type": "integer" }, "rttMs": { "type": "number" },
-      "distanceKm": { "type": "number", "description": "Rough, from round-trip time. The page labels it approximate." } } },
+      "os": { "type": "string", "description": "Operating system family the SYN packet matches, p0f style: Windows, Linux, Android, macOS, iOS, or \"macOS or iOS\" when the packet can't split the two (every current release). Left out when no signature fits." },
+      "hops": { "type": "integer", "minimum": 0, "description": "Routers between the visitor and the edge: a guess at the TTL their packet started with (64, 128 or 255) minus the TTL it arrived with. The page labels it a guess." },
+      "rttMs": { "type": "number", "exclusiveMinimum": 0, "description": "Round-trip time of the TCP handshake, in milliseconds." },
+      "distanceKm": { "type": "number", "exclusiveMinimum": 0, "description": "Rough, from round-trip time: rttMs * 67 (light in fibre, one way, over a route 1.5 times the straight line), to 2 significant figures. Runs high on slow access links. The page labels it approximate." } } },
     "dns": { "type": "object", "additionalProperties": false, "properties": {
       "token": { "type": "string", "description": "One-time label. The page fetches https://<token>.d.miiror.com/x, then GET /api/dns/<token>." },
       "provider": { "type": "string" }, "resolverMasked": { "type": "string" } } },

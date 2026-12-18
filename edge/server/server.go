@@ -16,6 +16,7 @@ import (
 	"github.com/wiiveai/miiror/edge/peek"
 	"github.com/wiiveai/miiror/edge/readout"
 	"github.com/wiiveai/miiror/edge/reqlog"
+	"github.com/wiiveai/miiror/edge/tcpfp"
 )
 
 // csp is the policy for every response. The client is one script, one
@@ -32,7 +33,7 @@ const csp = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'u
 // line for each connection.
 func Handler(c Config, lg *reqlog.Log) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("/api/readout", readout.Handler{LogTTLHours: c.LogTTLHours})
+	mux.Handle("/api/readout", readout.Handler{LogTTLHours: c.LogTTLHours, TCP: c.TCP})
 	mux.Handle("/api/", http.NotFoundHandler())
 	mux.Handle("/", static(c.StaticDir))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -135,6 +136,15 @@ func Run(ctx context.Context, c Config) error {
 		return err
 	}
 
+	// The SYN capture needs CAP_NET_RAW. Without it the edge serves all the
+	// same and the readout has no tcp.
+	sniff, serr := tcpfp.Start(ln.Addr())
+	if serr != nil {
+		log.Printf("tcp readout off: %v", serr)
+	}
+	defer sniff.Close()
+	c.TCP = sniff
+
 	https := HTTPS(Handler(c, lg))
 	var redirect *http.Server
 	if gate != nil {
@@ -145,7 +155,7 @@ func Run(ctx context.Context, c Config) error {
 	}
 
 	errc := make(chan error, 2)
-	go func() { errc <- https.Serve(Listen(ln, tlsCfg)) }()
+	go func() { errc <- https.Serve(Listen(sniff.Listener(ln), tlsCfg)) }()
 	go func() { errc <- redirect.Serve(plain) }()
 	log.Printf("edge listening on %s (https) and %s (redirect), log TTL %dh", c.Addr, c.RedirectAddr, c.LogTTLHours)
 

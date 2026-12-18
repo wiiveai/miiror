@@ -19,19 +19,21 @@ import (
 
 	"github.com/wiiveai/miiror/edge/ja4"
 	"github.com/wiiveai/miiror/edge/peek"
+	"github.com/wiiveai/miiror/edge/tcpfp"
 )
 
 // Readout mirrors the contract. Fields the edge can't fill yet (geo,
-// network, anonymizer, tcp, dns, tls.library) are not declared, so they
+// network, anonymizer, dns, tls.library) are not declared, so they
 // can't be sent by accident.
 type Readout struct {
-	V           int      `json:"v"`
-	Ms          float64  `json:"ms"`
-	IP          *IP      `json:"ip,omitempty"`
-	TLS         *TLS     `json:"tls,omitempty"`
-	H2          *H2      `json:"h2,omitempty"`
-	Headers     *Headers `json:"headers,omitempty"`
-	LogTTLHours int      `json:"logTtlHours"`
+	V           int            `json:"v"`
+	Ms          float64        `json:"ms"`
+	IP          *IP            `json:"ip,omitempty"`
+	TLS         *TLS           `json:"tls,omitempty"`
+	H2          *H2            `json:"h2,omitempty"`
+	TCP         *tcpfp.Readout `json:"tcp,omitempty"`
+	Headers     *Headers       `json:"headers,omitempty"`
+	LogTTLHours int            `json:"logTtlHours"`
 }
 
 type IP struct {
@@ -62,6 +64,7 @@ type Headers struct {
 // Handler answers GET /api/readout.
 type Handler struct {
 	LogTTLHours int
+	TCP         *tcpfp.Sniffer // nil when the edge may not capture packets: tcp is then left out
 }
 
 func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -73,6 +76,7 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	out := Build(r, peek.FromContext(r.Context()))
 	out.LogTTLHours = h.LogTTLHours
+	out.TCP = h.TCP.Lookup(r.RemoteAddr)
 	out.Ms = float64(time.Since(start).Microseconds()) / 1000
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

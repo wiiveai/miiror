@@ -1,0 +1,5 @@
+# iOS 17 SYN over IPv6 on a mobile network, 14 hops away: hop limit 50 of 64, window 65535, MSS 1220,
+# scale 6, options mss,nop,ws,nop,nop,ts,sok,eol. The same stack as macOS, so the same signature.
+# Built from the published signature, with documentation addresses. Not a capture from a
+# device: none was reachable from the build sandbox. Replace it with a real capture when one is to hand.
+6005a1c3002c063220010db804c20091000000000000001f20010db8ffff00000000000000000010c24301bb91e0b6c400000000b002ffffb1160000020404c4010303060101080a180501390000000004020000
