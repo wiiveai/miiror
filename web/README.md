@@ -22,7 +22,7 @@ The miiror.com client: Vite and TypeScript, no framework, nothing loaded from an
 | `src/fingerprint` | sections 03 and 04: the 2-read noise check, the 8-part device ID, the reveal rules, the laptop-age table (`machines.ts`) and the rarity estimate (`rarity.ts`) |
 | `src/rarity` | the opt-in count: the one button that sends anything, and all it sends is SHA-256(salt:ID) |
 | `src/sections` | `s01` to `s09`, the footer and the scroll tracker |
-| `src/replay` | the in-memory recorder, the replay and the typing rhythm box |
+| `src/replay` | the rrweb recording (`rr.ts`), the labelled moments (`moments.ts`), the 4x player and the typing rhythm box |
 | `src/share` | the share card, its 2 buttons, and the press-and-hold image for in-app browsers |
 | `src/meta` | the Meta export reader for section 08: a zip reader, the parser, the worker and the download guide. The file never leaves the tab |
 | `src/ui` | hud, rail, toast, hesitation label |
@@ -56,6 +56,16 @@ What comes back is drawn on the page and kept in memory. It never goes on the sh
 In dev nothing listens at the one-time name, so that one request fails in the console. The DNS line still shows, from `fixtures/dns.json`.
 
 After a contract change, run `gen:readout`. A test fails until you do.
+
+## The replay
+
+Section 06. `src/replay/rr.ts` starts rrweb (`@rrweb/record`, pinned to 2.4.0, MIT) when the page loads and keeps every event in one array in this tab. Nothing is stored or sent, and `tests/hosts.test.ts` still fails on any storage or network call outside its list.
+
+1. **What it leaves out.** Every input is masked, the typing box and the line that mirrors it are masked as text, and the miniature and the particle canvas are blocked. A key press is never an event, only its timing is kept (by `typing.ts`, in its own closure).
+2. **How long it keeps.** 3 segments of 2,500 events, each starting from a full snapshot. The oldest goes first.
+3. **The player.** `@rrweb/replay` loads on the first press of Play, into a sandboxed frame with no scripts, scaled down into `#mini` at 4x, with the pointer trail. It needs no change to the edge's Content-Security-Policy, and `e2e/replay.spec.ts` plays it under that policy.
+4. **The moments.** `moments.ts` reads them off the events: a stop of 2.5 s or more, scrolling back up by 60% of the screen, a tab switch and the length of a copy. On a touch device (`pointer: coarse`) the words are "paused", "swiped back up" and "tapped".
+5. **Wipe.** The footer button empties the buffer and takes a fresh snapshot, so there's nothing left to replay.
 
 ## Region timing
 
