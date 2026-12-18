@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { cardStats, renderCard, type CardInput } from '../src/share/card';
 import { inAppBrowser } from '../src/share/inapp';
+import { dataUrlBlob, encodePng } from '../src/share/png';
 import { SHARE_TEXT, SHARE_URL, shareData } from '../src/share/link';
 import type { Signals } from '../src/signals';
 
@@ -140,12 +141,43 @@ describe('shared links', () => {
     expect(shareData({ share, canShare: () => false }, image)).toEqual({ title: 'miiror', text: 'Trackable without a single cookie.', url: SHARE_URL });
     expect(shareData({ share }, image)?.url).toBe(SHARE_URL);
     expect(shareData({}, image)).toBeNull();
+    expect(shareData({ share, canShare: () => true }, null)).toEqual({ title: 'miiror', text: 'Trackable without a single cookie.', url: SHARE_URL });
   });
 
   it('are never built from anything: no code in src/share makes a URL or touches the address bar', () => {
     const files = readdirSync(`${root}src/share`).filter((f) => f.endsWith('.ts'));
     expect(files.length).toBeGreaterThanOrEqual(4);
     for (const f of files) expect(readFileSync(`${root}src/share/${f}`, 'utf8'), f).not.toMatch(/new URL\(|URLSearchParams|encodeURI|\blocation\.\w|history\.|\$\{[^}]*\}[^`]*miiror\.com|miiror\.com[^`'"]*\$\{/);
+  });
+});
+
+describe('encoding the card', () => {
+  const PNG = 'data:image/png;base64,iVBORw0KGgo=';
+  const made = new Blob(['x'], { type: 'image/png' });
+
+  it('turns a data: URL into a blob of the same bytes', async () => {
+    const b = dataUrlBlob(PNG)!;
+    expect(b.type).toBe('image/png');
+    expect([...new Uint8Array(await b.arrayBuffer())]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    expect(dataUrlBlob('data:,')).toBeNull();
+  });
+
+  it('uses toBlob where the browser has it', async () => {
+    expect(await encodePng({ toBlob: (cb: BlobCallback) => cb(made), toDataURL: () => { throw new Error('unused'); } })).toBe(made);
+  });
+
+  it.each([
+    ['is missing', undefined],
+    ['answers null', (cb: BlobCallback) => cb(null)],
+    ['throws', () => { throw new Error('no'); }],
+  ])('falls back to toDataURL where toBlob %s', async (_name, toBlob) => {
+    const b = await encodePng({ toBlob, toDataURL: () => PNG });
+    expect(b?.size).toBe(8);
+  });
+
+  it('answers null, and does not reject, where the browser can do neither', async () => {
+    expect(await encodePng({ toDataURL: () => { throw new Error('tainted'); } })).toBeNull();
+    expect(await encodePng({ toDataURL: () => 'data:,' })).toBeNull();
   });
 });
 

@@ -8,9 +8,9 @@ export const SHARE_FILE = 'miiror.png';
 
 type Sharer = Pick<Navigator, 'share'> & { canShare?: Navigator['canShare'] };
 
-/** With the image where the share sheet takes files, with the link where it doesn't. */
-export function shareData(nav: Partial<Sharer>, image: File): ShareData | null {
+/** With the image where the share sheet takes files, with the link where it doesn't or there's no image. */
+export function shareData(nav: Partial<Sharer>, image: File | null): ShareData | null {
   if (typeof nav.share !== 'function') return null;
-  if (nav.canShare?.({ files: [image] })) return { files: [image], text: SHARE_TEXT };
+  if (image && nav.canShare?.({ files: [image] })) return { files: [image], text: SHARE_TEXT };
   return { title: 'miiror', text: 'Trackable without a single cookie.', url: SHARE_URL };
 }

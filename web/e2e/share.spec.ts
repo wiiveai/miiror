@@ -101,6 +101,61 @@ test.describe('the share card', () => {
     await expect(page.locator('#toast')).toContainText("This browser can't open a share sheet.");
   });
 
+  test('still downloads and shares the card in a browser without canvas.toBlob', async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as Win;
+      w.__shared = [];
+      Object.defineProperty(HTMLCanvasElement.prototype, 'toBlob', { configurable: true, value: undefined });
+      Object.defineProperty(navigator, 'canShare', { configurable: true, value: (d: ShareData) => !!d.files?.length });
+      Object.defineProperty(navigator, 'share', { configurable: true, value: async (d: ShareData) => { w.__shared.push({ files: d.files?.map((f) => ({ name: f.name, type: f.type, size: f.size })) }); } });
+    });
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.goto('/');
+    await expect(page.locator('#log .row.id')).toBeVisible();
+    await page.locator('#s9').evaluate((el) => el.scrollIntoView());
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#dlBtn').click()]);
+    expect(download.suggestedFilename()).toBe('miiror.png');
+    await page.locator('#shareBtn').click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as Win).__shared.length), { timeout: 20_000 }).toBe(1);
+    const [shared] = await page.evaluate(() => (window as unknown as Win).__shared);
+    expect(shared.files![0]).toMatchObject({ name: 'miiror.png', type: 'image/png' });
+    expect(shared.files![0].size).toBeGreaterThan(10_000);
+    expect(errors).toEqual([]);
+  });
+
+  test('says so when the share sheet fails, and stays quiet when the visitor closes it', async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as { __fail: string };
+      w.__fail = 'AbortError';
+      Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
+      Object.defineProperty(navigator, 'share', { configurable: true, value: () => Promise.reject(new DOMException('x', w.__fail)) });
+    });
+    await page.goto('/');
+    await expect(page.locator('#log .row.id')).toBeVisible();
+    await page.locator('#s9').evaluate((el) => el.scrollIntoView());
+    await page.locator('#shareBtn').click();
+    await page.waitForTimeout(1500);
+    await expect(page.locator('#toast')).not.toContainText('share sheet');
+    await page.evaluate(() => { (window as unknown as { __fail: string }).__fail = 'NotAllowedError'; });
+    await page.locator('#shareBtn').click();
+    await expect(page.locator('#toast')).toContainText("This browser can't open a share sheet. Download the image instead.");
+  });
+
+  test('the line beside the card counts 2 numbers, then 3 once location is allowed', async ({ page, context }) => {
+    await context.grantPermissions(['geolocation']);
+    await context.setGeolocation({ latitude: 32.78, longitude: -96.8, accuracy: 12 });
+    await page.goto('/');
+    await expect(page.locator('#log .row.id')).toBeVisible();
+    await page.locator('#s9').evaluate((el) => el.scrollIntoView());
+    await expect(page.locator('#s9 .lede')).toContainText('It carries 2 numbers');
+    await page.locator('#s2').evaluate((el) => el.scrollIntoView());
+    await page.locator('#geoBtn').click();
+    await expect(page.locator('#ringLabel')).toHaveText('± 12 m');
+    await page.locator('#s9').evaluate((el) => el.scrollIntoView());
+    await expect(page.locator('#s9 .lede')).toContainText('It carries 3 numbers');
+  });
+
   test('downloads the card as a PNG', async ({ page }) => {
     await page.goto('/');
     await expect(page.locator('#log .row.id')).toBeVisible();
