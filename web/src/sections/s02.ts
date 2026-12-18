@@ -29,6 +29,8 @@ export function s02({ signals: S, readout, hud, particles, recorder }: Ctx): Sec
   const stepNet = $('#stepNet'), stepTime = $('#stepTime'), stepGeo = $('#stepGeo');
   const ring = $('#ring'), label = $('#ringLabel'), msg = $('#geoMsg'), btn = $<HTMLButtonElement>('#geoBtn');
   let best: number | null = null;
+  /** True once the browser gave its own position. Nothing slower may draw over that. */
+  let exact = false;
 
   /** n: 1 network guess, 2 timing, 3 the browser's own answer. */
   const narrow = (n: 1 | 2 | 3, text: string) => {
@@ -59,6 +61,7 @@ export function s02({ signals: S, readout, hud, particles, recorder }: Ctx): Sec
     // Only the accuracy is read. The coordinates aren't kept, drawn or sent.
     navigator.geolocation.getCurrentPosition((pos) => {
       S.geoSecs = ((performance.now() - recorder.t0) / 1000).toFixed(0);
+      exact = true;
       narrow(3, `± ${Math.max(1, Math.round(pos.coords.accuracy))} m`);
       $$('#steps li').forEach((li) => li.classList.add('on')); $('#pin').classList.add('on');
       msg.textContent = `There you are, ${((performance.now() - t) / 1000).toFixed(1)} seconds after you said yes. This position stays in this tab.`;
@@ -76,13 +79,13 @@ export function s02({ signals: S, readout, hud, particles, recorder }: Ctx): Sec
       hud.read('clock against network');
       if (radius != null) { best = radius; stepNet.classList.add('on'); narrow(1, `± ${km(radius)} km`); hud.read('network location'); }
       const network = geo?.lat != null && geo.lon != null && radius != null ? { lat: geo.lat, lon: geo.lon, km: radius } : null;
-      void regionStep({ network, best: () => best, narrowTo: (r) => { best = r; narrow(2, `± ${km(r)} km`); }, hud });
+      void regionStep({ network, best: () => best, narrowTo: (r) => { best = r; if (!exact) narrow(2, `± ${km(r)} km`); }, hud });
       if (rtt == null || dist == null) return;
       setTimeout(() => {
         stepTime.classList.add('on'); hud.read('round-trip time');
         $('#pings').textContent = [`${km(rtt)} ms round trip`, tcp?.hops != null ? `${tcp.hops} hops` : ''].filter(Boolean).join(' · ');
         if (tcp?.hops != null) hud.read('hop count');
-        if (best == null || dist < best) { best = dist; narrow(2, `≈ ${km(dist)} km`); }
+        if (best == null || dist < best) { best = dist; if (!exact) narrow(2, `≈ ${km(dist)} km`); }
       }, reducedMotion() ? 0 : 1800);
     },
   };

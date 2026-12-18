@@ -12,10 +12,10 @@ const enter = async (page: Page) => {
   await page.locator('#s2').evaluate((el) => el.scrollIntoView({ block: 'start' }));
 };
 
-/** A network circle 16,000 km wide around Iowa and no server-side timing, with Iowa answering at once: the timings can beat it. */
+/** A network circle 38,000 km wide around Iowa and no server-side timing, with Iowa answering at once: the timings can beat it. */
 async function wideCircle(page: Page) {
   const { tcp: _tcp, ...rest } = fixture;
-  const readout = { ...rest, geo: { ...fixture.geo, lat: 41.26, lon: -95.86, radiusKm: 8000 } };
+  const readout = { ...rest, geo: { ...fixture.geo, lat: 41.26, lon: -95.86, radiusKm: 19000 } };
   await page.route('**/api/readout', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(readout) }));
   await page.route('**/t/us-central1', (route) => route.fulfill({ status: 204 }));
 }
@@ -24,7 +24,7 @@ test('times 3 requests to each of the 7 mapped regions and lists them slowest fi
   const asked: string[] = [];
   page.on('request', (r) => { const p = new URL(r.url()).pathname; if (p.startsWith('/t/')) asked.push(p); });
   await enter(page);
-  await expect(page.locator('#regionMsg')).toHaveText('Your browser just timed 7 servers in different regions. The slow ones rule places out.');
+  await expect(page.locator('#regionMsg')).toHaveText('Your browser just timed 7 servers in different regions. The fast ones rule places out.');
   await expect.poll(() => pings(page)).toHaveLength(7);
   const list = await pings(page);
   expect(list[0]).toMatch(/^Singapore \d+ ms$/);
@@ -40,7 +40,7 @@ test('skips a region that fails and counts the ones that answered', async ({ pag
   await page.route('**/t/europe-north1', (route) => route.abort());
   await page.route('**/t/asia-northeast1', (route) => route.fulfill({ status: 503 }));
   await enter(page);
-  await expect(page.locator('#regionMsg')).toHaveText('Your browser just timed 5 servers in different regions. The slow ones rule places out.');
+  await expect(page.locator('#regionMsg')).toHaveText('Your browser just timed 5 servers in different regions. The fast ones rule places out.');
   await expect.poll(() => pings(page)).toHaveLength(5);
   expect((await pings(page)).join(' ')).not.toMatch(/Finland|Tokyo/);
 });
@@ -57,11 +57,11 @@ test('shows nothing about regions when none answers', async ({ page }) => {
 test('shrinks the circle to what the timings allow', async ({ page }) => {
   await wideCircle(page);
   await enter(page);
-  await expect(page.locator('#ringLabel')).toHaveText('± 8000 km');
+  await expect(page.locator('#ringLabel')).toHaveText('± 19000 km');
   await expect(page.locator('#regionOut')).toHaveText(/^Where they overlap is a circle about [\d,]+ km wide\.$/);
   const label = await page.locator('#ringLabel').textContent();
   expect(label).toMatch(/^± \d+ km$/);
-  expect(Number(label!.replace(/\D/g, ''))).toBeLessThan(8000);
+  expect(Number(label!.replace(/\D/g, ''))).toBeLessThan(19000);
 });
 
 test.describe('with reduced motion', () => {
