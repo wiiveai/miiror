@@ -5,6 +5,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/wiiveai/miiror/edge/counts"
 )
 
 // ACME directories. Use staging while testing a deploy, so mistakes don't
@@ -31,6 +33,9 @@ type Config struct {
 	// ...unless a certificate is given on disk (local runs and tests).
 	CertFile string // TLS_CERT_FILE
 	KeyFile  string // TLS_KEY_FILE
+
+	Counts counts.Config // COUNTS_FILE, STATS_TOKEN, RARITY_SALT_DAYS
+	Store  *counts.Store // opened by Run. nil turns counting off
 }
 
 // maxLogTTLHours is a year. Far past it the TTL overflows a time.Duration
@@ -76,5 +81,6 @@ func FromEnv() (Config, error) {
 	if c.CertFile == "" && len(c.ACMEHosts) == 0 {
 		return c, fmt.Errorf("ACME_HOSTS is empty and no certificate file is set")
 	}
-	return c, nil
+	c.Counts, err = counts.FromEnv()
+	return c, err
 }

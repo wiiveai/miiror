@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wiiveai/miiror/edge/counts"
 	"github.com/wiiveai/miiror/edge/ja4"
 	"github.com/wiiveai/miiror/edge/peek"
 )
@@ -32,6 +33,8 @@ type Readout struct {
 	H2          *H2      `json:"h2,omitempty"`
 	Headers     *Headers `json:"headers,omitempty"`
 	LogTTLHours int      `json:"logTtlHours"`
+
+	Rarity *counts.Salt `json:"rarity,omitempty"`
 }
 
 type IP struct {
@@ -62,6 +65,8 @@ type Headers struct {
 // Handler answers GET /api/readout.
 type Handler struct {
 	LogTTLHours int
+
+	Counts *counts.Store // nil leaves rarity out
 }
 
 func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -73,6 +78,7 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	out := Build(r, peek.FromContext(r.Context()))
 	out.LogTTLHours = h.LogTTLHours
+	out.Rarity = h.Counts.Salt()
 	out.Ms = float64(time.Since(start).Microseconds()) / 1000
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

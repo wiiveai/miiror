@@ -39,6 +39,11 @@
       "languages": { "type": "array", "items": { "type": "string" } },
       "referrerHost": { "type": "string" }, "gpc": { "type": "boolean" },
       "platform": { "type": "string" }, "model": { "type": "string" }, "browser": { "type": "string" } } },
-    "logTtlHours": { "type": "integer", "description": "How long the edge keeps request logs. The footer prints this number." }
+    "logTtlHours": { "type": "integer", "description": "How long the edge keeps request logs. The footer prints this number." },
+    "rarity": { "type": "object", "additionalProperties": false, "required": ["salt", "rotatesDays"],
+      "description": "For the opt-in rarity count. Nothing is sent unless the visitor presses the button. Then the page sends POST /api/rarity with the JSON body {\"salt\", \"hash\"}, where hash is the lowercase hex SHA-256 of salt + \":\" + the fingerprint hash, computed in the browser. The edge answers {\"same\", \"total\"}: how many times that hash was sent and how many hashes were sent in all since the salt last rotated. It stores those counts and nothing else. 409 means the salt rotated: fetch the readout again.",
+      "properties": {
+        "salt": { "type": "string", "pattern": "^[0-9a-f]{32}$", "description": "Public and the same for every visitor. Replaced every rotatesDays days, when every stored count is deleted." },
+        "rotatesDays": { "type": "integer", "minimum": 1, "description": "How many days one salt lives. The page prints this number next to the button." } } }
   }
 }

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/wiiveai/miiror/edge/counts"
 	"github.com/wiiveai/miiror/edge/peek"
 	"github.com/wiiveai/miiror/edge/readout"
 	"github.com/wiiveai/miiror/edge/reqlog"
@@ -32,7 +33,8 @@ const csp = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'u
 // line for each connection.
 func Handler(c Config, lg *reqlog.Log) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("/api/readout", readout.Handler{LogTTLHours: c.LogTTLHours})
+	mux.Handle("/api/readout", readout.Handler{LogTTLHours: c.LogTTLHours, Counts: c.Store})
+	c.Store.Register(mux)
 	mux.Handle("/api/", http.NotFoundHandler())
 	mux.Handle("/", static(c.StaticDir))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -124,6 +126,11 @@ func Run(ctx context.Context, c Config) error {
 	}
 	defer lg.Close()
 	go lg.Run(ctx, time.Minute)
+	if c.Store, err = counts.Open(c.Counts); err != nil {
+		return err
+	}
+	defer c.Store.Flush()
+	go c.Store.Run(ctx, time.Minute)
 
 	ln, err := net.Listen("tcp", c.Addr)
 	if err != nil {
