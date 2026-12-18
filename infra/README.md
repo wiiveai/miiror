@@ -28,6 +28,7 @@ These are off because of rule 2 in `AGENTS.md`: the edge keeps request logs for 
 - No logging or monitoring agent on the VM, and the VM's service account couldn't write to Cloud Logging if there were one.
 - The edge keeps one request log, `/var/log/miiror/requests.log`, and deletes each line before it is `LOG_TTL_HOURS` old. That number is the `log_ttl_hours` variable (default 24).
 - The edge only prunes while it runs. `miiror-log-ttl.timer` covers the rest: every 10 minutes, if the edge is down, it drops the lines that are about to pass the TTL.
+- The opt-in rarity hashes in `/var/lib/miiror/counts.json` are deleted by the edge when their salt period (`RARITY_SALT_DAYS`) ends. The same timer does it while the edge is down. The daily counters in that file are not visitor data and are kept.
 - The edge writes no request lines to the journal. The startup script still caps the journal at `log_ttl_hours`, so nothing else on the VM outlives the TTL either.
 - `miiror-deploy` prints status lines only: never the request log, never a response body. No request log line reaches a GitHub Actions log.
 
@@ -80,6 +81,10 @@ The workflow skips itself until the repository variables in step 5 below are set
 | `ACME_HOSTS` | the `domain` variable |
 | `ACME_DIRECTORY_URL` | the `acme_directory_url` variable. Let's Encrypt production by default |
 | `ACME_CACHE_DIR` | `/var/lib/miiror/acme` |
+| `COUNTS_FILE` | `/var/lib/miiror/counts.json` |
+| `RARITY_SALT_DAYS` | `30` |
+
+`STATS_TOKEN`, the bearer token for `GET /api/stats`, is not in `edge.env`. The startup script makes it on the VM, once, in `/etc/miiror/stats.env` (root and `miiror` can read it), and the unit loads that file too. It is never in the repo, the OpenTofu state or the instance metadata. Read it with `sudo cat /etc/miiror/stats.env`. To replace it: delete the file, run `sudo google_metadata_script_runner startup`, then `sudo systemctl restart miiror-edge`.
 
 `TLS_CERT_FILE` and `TLS_KEY_FILE` are not set: they are for local runs and turn ACME off. `ACME_EMAIL` is optional and not set.
 
@@ -87,7 +92,7 @@ The unit has `ProtectSystem=strict`, so the edge can write 2 folders and nothing
 
 | Folder | Unit setting | What for |
 |---|---|---|
-| `/var/lib/miiror` | `StateDirectory=miiror` | the ACME cache: certificates and the account key |
+| `/var/lib/miiror` | `StateDirectory=miiror` | the ACME cache (certificates and the account key) and `counts.json` (the daily counters and the opt-in rarity counts). The edge rewrites that file through `counts.json.tmp` |
 | `/var/log/miiror` | `LogsDirectory=miiror` | the one request log. The edge rewrites it through `requests.log.tmp`, so it needs the folder |
 
 ### What the edge doesn't do yet
@@ -191,7 +196,8 @@ Then go to production:
 
 - SSH: `gcloud compute ssh miiror-edge --tunnel-through-iap --project miiror-prod --zone <zone>`. You need `roles/iap.tunnelResourceAccessor` and `roles/compute.osAdminLogin`.
 - A change to the startup script updates the VM's metadata without replacing the VM. It takes effect on the next boot, or now: `sudo google_metadata_script_runner startup`.
-- If the VM is replaced, its addresses stay. Run the `deploy` workflow again to put the edge back.
+- If the VM is replaced, its addresses stay. Run the `deploy` workflow again to put the edge back. The counters live on the VM's disk (`/var/lib/miiror/counts.json`), so a restart, a reboot and a deploy keep them, and a replaced VM starts them from 0 with a new stats token. Copy the file off first if the numbers matter.
+- Read the counters: `curl -s -H "Authorization: Bearer <token>" https://miiror.com/api/stats`, with the token from `sudo cat /etc/miiror/stats.env` on the VM.
 - A deploy that fails its health check rolls itself back. To go back by hand, on the VM: `sudo miiror-deploy <release id> <edge sha256> <web sha256>`. The deploy workflow prints all 3 in its last step. Releases stay in the bucket for 30 days.
 - A change to `files/miiror-deploy.sh` reaches the VM the same way as the startup script. Run the startup script again before the next deploy, or the workflow calls the old one.
 

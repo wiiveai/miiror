@@ -8,15 +8,47 @@
 # down: it drops every line that would pass the TTL before the next run. It
 # leaves a running edge's file alone.
 #
-# It prints nothing from the log.
+# The same goes for the opt-in rarity hashes in COUNTS_FILE. The edge deletes
+# them when their salt period (RARITY_SALT_DAYS) ends, but only while it
+# runs. While it is down, this empties them once the period is over. The
+# daily counters in that file are kept.
+#
+# It prints nothing from the log or the counts file.
 set -euo pipefail
 
-# Sets LOG_FILE and LOG_TTL_HOURS, the same values the edge is given.
+# Sets LOG_FILE, LOG_TTL_HOURS, COUNTS_FILE and RARITY_SALT_DAYS, the same
+# values the edge is given.
 # shellcheck disable=SC1090,SC1091
 . "${MIIROR_EDGE_ENV:-/etc/miiror/edge.env}"
 
 if systemctl is-active --quiet miiror-edge.service; then
   exit 0
+fi
+
+# The counts file is one line the edge writes with its keys in a fixed order:
+#   {"days":{...},"rarity":{"period":<n>,"salt":"...","total":<n>,"hashes":{...}}}
+# period is days since 1970 divided by RARITY_SALT_DAYS. When that is no
+# longer the current one, everything from "rarity" on is replaced with an
+# empty period 0, which the edge takes as a finished period when it starts
+# and makes a new salt. A file that isn't in that shape is left alone.
+counts="${COUNTS_FILE:-}"
+if [[ -n "$counts" ]]; then
+  # What the edge leaves behind if it dies halfway through a save.
+  rm -f "$counts.tmp"
+  salt_days="${RARITY_SALT_DAYS:-30}"
+  period=$(($(date +%s) / 86400 / salt_days))
+  if [[ -f "$counts" ]] && grep -q '"hashes":{"' "$counts" &&
+    ! grep -q "\"rarity\":{\"period\":$period,\"salt\"" "$counts"; then
+    emptied="$(mktemp "$counts.ttl.XXXXXX")"
+    trap 'rm -f "$emptied"' EXIT
+    sed -E 's/"rarity":\{"period":.*$/"rarity":{"period":0,"salt":"","total":0,"hashes":{}}}/' "$counts" >"$emptied"
+    # Only if it still holds the daily counters and the hashes are gone.
+    if grep -q '^{"days":{' "$emptied" && ! grep -q '"hashes":{"' "$emptied"; then
+      cat "$emptied" >"$counts"
+    fi
+    rm -f "$emptied"
+    trap - EXIT
+  fi
 fi
 
 # What the edge leaves behind if it dies halfway through a prune.

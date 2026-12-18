@@ -31,9 +31,25 @@ LOG_TTL_HOURS=${log_ttl_hours}
 ACME_HOSTS=${domain}
 ACME_DIRECTORY_URL=${acme_directory_url}
 ACME_CACHE_DIR=/var/lib/miiror/acme
+COUNTS_FILE=/var/lib/miiror/counts.json
+RARITY_SALT_DAYS=30
 MIIROR_EOF
 chown root:miiror /etc/miiror/edge.env
 chmod 0640 /etc/miiror/edge.env
+
+# The bearer token for GET /api/stats. It is made here, once, and never
+# leaves the VM: it is not in the repo, the OpenTofu state or the instance
+# metadata. Read it with: sudo cat /etc/miiror/stats.env
+# To replace it, delete the file, run this script again and restart the edge.
+if [[ ! -s /etc/miiror/stats.env ]]; then
+  (
+    umask 077
+    printf 'STATS_TOKEN=%s\n' "$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" > /etc/miiror/stats.env.new
+    mv /etc/miiror/stats.env.new /etc/miiror/stats.env
+  )
+fi
+chown root:miiror /etc/miiror/stats.env
+chmod 0640 /etc/miiror/stats.env
 
 cat > /etc/miiror/deploy.env <<'MIIROR_EOF'
 MIIROR_BUCKET=${bucket}
@@ -50,8 +66,9 @@ cat > /etc/systemd/system/miiror-edge.service <<'MIIROR_EOF'
 ${unit_file}
 MIIROR_EOF
 
-# The edge prunes its request log while it runs. While it is down, this timer
-# does: see the comment at the top of miiror-log-ttl.
+# The edge prunes its request log and drops the rarity hashes of a finished
+# salt period while it runs. While it is down, this timer does: see the
+# comment at the top of miiror-log-ttl.
 cat > /usr/local/bin/miiror-log-ttl <<'MIIROR_EOF'
 ${log_ttl_script}
 MIIROR_EOF

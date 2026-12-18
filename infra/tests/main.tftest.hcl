@@ -234,8 +234,31 @@ run "startup_script" {
       "ACME_HOSTS=miiror.example",
       "ACME_DIRECTORY_URL=https://acme-v02.api.letsencrypt.org/directory",
       "ACME_CACHE_DIR=/var/lib/miiror/acme",
+      "COUNTS_FILE=/var/lib/miiror/counts.json",
+      "RARITY_SALT_DAYS=30",
     ])
     error_message = "edge.env must hold exactly the variables the edge reads, with the paths and ports the unit allows."
+  }
+
+  # The stats token is made on the VM and handed to the edge in its own file.
+  # It must never be a value in the script, which anyone who can read the
+  # instance metadata can read.
+  assert {
+    condition = alltrue([
+      for line in [
+        "EnvironmentFile=/etc/miiror/edge.env",
+        "EnvironmentFile=/etc/miiror/stats.env",
+        "if [[ ! -s /etc/miiror/stats.env ]]; then",
+        "chown root:miiror /etc/miiror/stats.env",
+        "chmod 0640 /etc/miiror/stats.env",
+      ] : strcontains(google_compute_instance.edge.metadata["startup-script"], "\n${line}\n")
+    ])
+    error_message = "The startup script must make /etc/miiror/stats.env once, readable by root and miiror only, and the unit must load it."
+  }
+
+  assert {
+    condition     = length(regexall("STATS_TOKEN=[^%]", google_compute_instance.edge.metadata["startup-script"])) == 0
+    error_message = "The startup script must not carry a STATS_TOKEN value: the token is made on the VM."
   }
 
   # ACME is the only source of certificates on the VM.

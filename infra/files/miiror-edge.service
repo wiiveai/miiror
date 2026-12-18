@@ -12,6 +12,8 @@ StartLimitIntervalSec=0
 User=miiror
 Group=miiror
 EnvironmentFile=/etc/miiror/edge.env
+# STATS_TOKEN, made on the VM by the startup script.
+EnvironmentFile=/etc/miiror/stats.env
 ExecStart=/opt/miiror/current/edge
 Restart=always
 RestartSec=2
@@ -25,7 +27,10 @@ NoNewPrivileges=true
 
 # It can write 2 folders and nothing else. systemd makes both, owned by miiror.
 #   /var/lib/miiror  ACME_CACHE_DIR is /var/lib/miiror/acme: certificates and
-#                    the ACME account key
+#                    the ACME account key. COUNTS_FILE is
+#                    /var/lib/miiror/counts.json: the daily counters and the
+#                    opt-in rarity counts. The edge rewrites it through
+#                    counts.json.tmp
 #   /var/log/miiror  LOG_FILE is /var/log/miiror/requests.log. The edge rewrites
 #                    it through requests.log.tmp, so it needs the folder, not
 #                    just the file
