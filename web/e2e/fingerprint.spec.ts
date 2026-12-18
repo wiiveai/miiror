@@ -158,3 +158,43 @@ test('keeps accessibility settings on the page: in section 04, and in no request
   await expect(page.locator('#kv')).not.toContainText('accessibility settings');
   await expect(page.locator('#devid')).toHaveText(without!);
 });
+
+for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test(`raises 0 permission prompts while the whole page is scrolled, at ${vp.width} x ${vp.height}`, async ({ page }) => {
+    // Guardrail 4. Every call that can raise a browser prompt is counted here. With no button pressed, the count stays 0.
+    await page.setViewportSize(vp);
+    await page.addInitScript(() => {
+      const asked: string[] = [];
+      (window as unknown as { __asked: string[] }).__asked = asked;
+      const wrap = (obj: unknown, name: string, label: string) => {
+        const o = obj as Record<string, unknown> | undefined;
+        if (!o || typeof o[name] !== 'function') return;
+        const real = o[name] as (...a: unknown[]) => unknown;
+        try { Object.defineProperty(o, name, { configurable: true, value(this: unknown, ...a: unknown[]) { asked.push(label); return real.apply(this, a); } }); } catch { /* not ours to wrap */ }
+      };
+      const n = navigator as unknown as Record<string, unknown>, w = window as unknown as Record<string, unknown>;
+      wrap(n.geolocation, 'getCurrentPosition', 'location'); wrap(n.geolocation, 'watchPosition', 'location');
+      wrap(n.mediaDevices, 'getUserMedia', 'camera or microphone'); wrap(n.mediaDevices, 'getDisplayMedia', 'screen');
+      for (const m of ['read', 'readText', 'write', 'writeText']) wrap(n.clipboard, m, 'clipboard');
+      wrap(w.DeviceMotionEvent, 'requestPermission', 'motion'); wrap(w.DeviceOrientationEvent, 'requestPermission', 'motion');
+      wrap(w.Notification, 'requestPermission', 'notifications');
+      wrap(n.storage, 'persist', 'persistent storage'); wrap(n.permissions, 'request', 'permissions');
+      wrap(w, 'queryLocalFonts', 'local fonts'); wrap(n, 'requestMIDIAccess', 'midi'); wrap(n, 'requestMediaKeySystemAccess', 'media keys');
+      for (const dev of ['bluetooth', 'usb', 'hid', 'serial']) wrap(n[dev], 'requestDevice', dev), wrap(n[dev], 'requestPort', dev);
+      wrap(w, 'showOpenFilePicker', 'files'); wrap(w, 'showDirectoryPicker', 'files');
+      wrap(Object.getPrototypeOf(w.speechSynthesis ?? {}), 'speak', 'speech');
+    });
+    await ready(page);
+    for (const id of ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 's9']) {
+      await page.locator(`#${id}`).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await page.mouse.wheel(0, vp.height * .6);
+      await page.waitForTimeout(300);
+    }
+    await page.locator('footer').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(800);
+    expect(await page.evaluate(() => (window as unknown as { __asked: string[] }).__asked)).toEqual([]);
+    // The counter works: the one button that asks for something is seen asking.
+    await page.locator('#geoBtn').click();
+    expect(await page.evaluate(() => (window as unknown as { __asked: string[] }).__asked)).toEqual(['location']);
+  });
+}
