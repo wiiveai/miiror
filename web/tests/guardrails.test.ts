@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { cardStats, drawCard, type Stat } from '../src/share/card';
+import { renderCard, type Stat } from '../src/share/card';
 import { CARD_LABELS, safeStats } from '../src/share/guard';
 
 // WII-6824: guardrails 1, 3, 4, 7 and 8, checked on the source. Each test here fails when its guardrail is broken.
@@ -21,7 +21,9 @@ describe('guardrail 1: what the visitor generates stays in the browser', () => {
   it('reads the source', () => expect(sources.length).toBeGreaterThan(40));
 
   it('has no way to send beyond the ones tests/hosts.test.ts already forbids', () => {
-    expect(naming(/WebTransport|fetchLater|\.sendBeacon|window\.open\(|\bopen\(\s*['"`]|document\.write|\.ping\s*=|formAction|\.action\s*=|RTCDataChannel|new Request\(/)).toEqual([]);
+    expect(naming(/WebTransport|fetchLater|window\.open\(|\bopen\(\s*['"`]|document\.write|\.ping\s*=|formAction|\.action\s*=|RTCDataChannel|new Request\(/)).toEqual([]);
+    // The anonymous count beacons are tests/hosts.test.ts's to list. Here: they live in one file.
+    expect(naming(/\.sendBeacon/)).toEqual(['src/live/api.ts']);
     // navigator.share hands the card to the visitor's own share sheet. It's the only caller.
     expect(naming(/navigator\.share\b|\.share\(/)).toEqual(['src/share/actions.ts']);
   });
@@ -44,7 +46,10 @@ describe('guardrail 1: what the visitor generates stays in the browser', () => {
 
   it('section 06: the typed words are read in one file, which can only put them back on the page', () => {
     expect(naming(/#secret\b/)).toEqual(['src/replay/typing.ts']);
-    expect(naming(/\.value\b|\.textContent\b(?!\s*=)|\.innerText\b(?!\s*=)|getSelection\(/).filter((f) => f !== 'src/ui/asked.ts')).toEqual(['src/replay/recorder.ts', 'src/replay/typing.ts']);
+    // Every other file that reads a .value or the text of an element reads something else: a sound parameter, a canvas result, the file input it empties, a hidden panel.
+    const readers = naming(/\.value\b|\.textContent\b(?!\s*=)|\.innerText\b(?!\s*=)|getSelection\(/).filter((f) => f !== 'src/ui/asked.ts');
+    expect(readers).toEqual(['src/fingerprint/audio.ts', 'src/fingerprint/index.ts', 'src/meta/index.ts', 'src/replay/recorder.ts', 'src/replay/typing.ts', 'src/sections/s05.ts']);
+    expect(naming(/secret|textarea|getSelection/, sources.filter(([f]) => !f.startsWith('src/replay/')))).toEqual([]);
     expect(imports('src/replay/typing.ts')).toEqual(['../dom']);
     // Every use of the textarea's text: shown back in the masked line, measured for its length, or cleared.
     const uses = [...src('src/replay/typing.ts').matchAll(/.{9}ta\.value.{0,8}/g)].map((m) => m[0]);
@@ -61,10 +66,10 @@ describe('guardrail 3: a guess is labelled, a missing signal is hidden', () => {
   it('prints the hop count only with "a guess" beside it', () => {
     const s02 = src('src/sections/s02.ts');
     const shown = [...s02.matchAll(/\$\{hopCount\(tcp\.hops\)\}[^`]*`[^\n\]]*/g)].map((m) => m[0]);
-    expect(shown).toHaveLength(2);
+    expect(shown).toHaveLength(1);
     for (const line of shown) expect(line).toMatch(/a guess/);
-    // Those 2 are the only places the count is printed, here or anywhere.
-    expect(s02.match(/\$\{[^}]*hops[^}]*\}/g)).toHaveLength(2);
+    // That is the only place the packet-based count is printed, here or anywhere. The route panel in src/live prints measured hops, not this count.
+    expect(s02.match(/\$\{[^}]*hops[^}]*\}/g)).toHaveLength(1);
     expect(naming(/\$\{[^}]*\bhops\b[^}]*\}/)).toEqual(['src/sections/s02.ts']);
   });
   it('prints the distance from timing only as approximate', () => {
@@ -113,7 +118,7 @@ const FIXED = ['miiror', 'Trackable', 'without a', 'single cookie.', 'See yours 
 describe('guardrail 7: the share card', () => {
   it('draws its fixed words, the counts it was handed, and nothing else', () => {
     const { card, texts } = fakeCard();
-    drawCard(card, cardStats(31, '12'));
+    renderCard(card, { signalsRead: 31, geoSecs: '12' });
     expect(texts.sort()).toEqual([...FIXED, '31', 'signals read about me', '0', 'cookies used', '12 s', 'to find my street'].sort());
   });
   it("refuses a location, an employer, a device ID, typed text or a setting, whatever it's handed", () => {
@@ -123,12 +128,11 @@ describe('guardrail 7: the share card', () => {
       ['123456', 'cookies used'], [12 as unknown as string, 'cookies used'],
     ];
     expect(safeStats(hostile)).toEqual([]);
-    const { card, texts } = fakeCard();
-    drawCard(card, [...hostile, ['7', 'cookies used']]);
-    expect(texts.sort()).toEqual([...FIXED, '7', 'cookies used'].sort());
+    // The card is only drawn from a CardInput, so the last check is tested on its own: the stats it lets through.
+    expect(safeStats([...hostile, ['7', 'cookies used']])).toEqual([['7', 'cookies used']]);
     for (const geoSecs of ['Dallas', '12 on Elm Street', '4C72', '1e3', ' 12']) {
       const drawn = fakeCard();
-      drawCard(drawn.card, cardStats(31, geoSecs));
+      renderCard(drawn.card, { signalsRead: 31, geoSecs });
       expect(drawn.texts).not.toContain(`${geoSecs} s`);
       expect(drawn.texts).not.toContain('to find my street');
     }
@@ -136,42 +140,46 @@ describe('guardrail 7: the share card', () => {
   });
   it('draws the same art for everyone: only the stat text differs between two visitors', () => {
     const a = fakeCard(), b = fakeCard();
-    drawCard(a.card, cardStats(12));
-    drawCard(b.card, cardStats(47, '9'));
+    renderCard(a.card, { signalsRead: 12 });
+    renderCard(b.card, { signalsRead: 47, geoSecs: '9' });
     const art = (calls: string[]) => calls.slice(0, calls.findIndex((c) => c.startsWith('fillText(')));
     expect(art(a.calls).length).toBeGreaterThan(9000);
     expect(art(a.calls)).toEqual(art(b.calls));
   });
   it('is built from files that can reach no signal, no readout, no recording and no setting', () => {
     const share = sources.filter(([file]) => file.startsWith('src/share/'));
-    expect(share.map(([f]) => f).sort()).toEqual(['src/share/actions.ts', 'src/share/card.ts', 'src/share/guard.ts']);
+    expect(share.map(([f]) => f).sort()).toEqual(['src/share/actions.ts', 'src/share/card.ts', 'src/share/guard.ts', 'src/share/inapp.ts', 'src/share/link.ts', 'src/share/png.ts']);
     expect(imports('src/share/card.ts')).toEqual(['../particles/rng', '../particles/shapes/figure', './guard']);
     expect(imports('src/share/guard.ts')).toEqual(['./card']);
-    expect(imports('src/share/actions.ts')).toEqual(['../dom', '../ui/toast']);
+    expect(imports('src/share/actions.ts')).toEqual(['../dom', '../ui/toast', './inapp', './link', './png', './share.css']);
     for (const dep of ['src/particles/rng.ts', 'src/particles/shapes/figure.ts']) expect(imports(dep).filter((i) => !/^\.\.?\/(rng|figure)$/.test(i)), dep).toEqual([]);
-    expect(naming(/\bsignals\b(?! read)|readout|recorder|employer|matchMedia|navigator\.(?!canShare|share)|\bscreen\b|location\b|document\.(?!createElement)|#secret|#devid|\$\$?\('#(?!dlBtn|shareBtn)/, share)).toEqual([]);
+    expect(naming(/\bsignals\b(?! read)|readout|recorder|employer|matchMedia|navigator\.(?!canShare|share|userAgent)|\bscreen\b|location\b|document\.(?!createElement)|#secret|#devid|\$\$?\('#(?!dlBtn|shareBtn)/, share)).toEqual([]);
+    // The one other thing the share files read is the browser's name, to tell an in-app browser from a real one. It decides which button to show and goes nowhere.
+    expect(src('src/share/actions.ts').match(/\bua\b/g)).toHaveLength(2);
+    expect(src('src/share/actions.ts')).toMatch(/inAppBrowser\(ua\)/);
     expect(src('src/share/card.ts')).toMatch(/safeStats\(stats\)\.forEach/);
     expect(src('src/share/card.ts')).toMatch(/mulberry\(2026\)/);
   });
   it('is handed a count and one duration by section 09, and nothing else', () => {
-    expect(src('src/sections/s09.ts')).toMatch(/drawCard\(card, cardStats\(hud\.count\(\), S\.geoSecs\)\)/);
-    expect(src('src/sections/s09.ts').match(/drawCard\(/g)).toHaveLength(1);
-    expect(naming(/drawCard\(|wireShare\(/).filter((f) => !f.startsWith('src/share/'))).toEqual(['src/sections/s09.ts']);
+    expect(src('src/sections/s09.ts')).toMatch(/renderCard\(card, \{ signalsRead: hud\.count\(\), geoSecs: S\.geoSecs \}\)/);
+    expect(src('src/sections/s09.ts').match(/renderCard\(/g)).toHaveLength(1);
+    expect(naming(/renderCard\(|wireShare\(/).filter((f) => !f.startsWith('src/share/'))).toEqual(['src/sections/s09.ts']);
   });
 });
 
 describe('guardrail 8: accessibility settings and the employer network stay on the page', () => {
   const A11Y = /prefers-reduced-motion|prefers-contrast|prefers-reduced-transparency|prefers-reduced-data|forced-colors|inverted-colors|prefers-color-scheme/;
   it('reads one accessibility setting, in one place, to decide how to draw', () => {
-    expect(naming(A11Y)).toEqual(['src/dom.ts']);
-    expect(naming(/reducedMotion\(/)).toEqual(['src/particles/index.ts', 'src/replay/player.ts', 'src/sections/s01.ts', 'src/sections/s02.ts']);
+    // dom.ts decides how to draw. fingerprint/a11y.ts reads the settings to show them on the page, and the device ID is built without it (tests/fingerprint.test.ts).
+    expect(naming(A11Y)).toEqual(['src/dom.ts', 'src/fingerprint/a11y.ts']);
+    expect(naming(/reducedMotion\(/)).toEqual(['src/particles/index.ts', 'src/replay/player.ts', 'src/sections/s01.ts', 'src/sections/s02.ts', 'src/timing/step.ts']);
     // Never as a signal: it isn't in the device ID, a section's rows or the count on the card.
     expect(naming(/reducedMotion|matchMedia/, sources.filter(([f]) => /^src\/(share|readout|ui\/hud)/.test(f) || f === 'src/signals/deviceId.ts' || f === 'src/signals/hash.ts'))).toEqual([]);
     expect(src('src/signals/index.ts').match(/matchMedia\(/g)).toHaveLength(1);
     expect(src('src/signals/color.ts')).not.toMatch(/prefers|forced|inverted|contrast/);
   });
   it('names the employer only in the 2 sections that print it', () => {
-    expect(naming(/\bemployer\(/)).toEqual(['src/sections/ctx.ts', 'src/sections/s03.ts', 'src/sections/s07.ts']);
+    expect(naming(/\bemployer\(/)).toEqual(['src/fingerprint/reveals.ts', 'src/sections/ctx.ts', 'src/sections/s07.ts']);
     expect(naming(/network\??\.owner/)).toEqual(['src/sections/s01.ts']);
   });
   it('logs nothing: no console call in the client', () => {
