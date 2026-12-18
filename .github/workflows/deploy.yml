@@ -46,15 +46,14 @@ jobs:
           GOARCH: amd64
         run: go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/out/edge" .
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: pnpm
 
+      # corepack reads the pnpm version from packageManager in package.json.
       - name: Build web
         run: |
+          corepack enable
           pnpm install --frozen-lockfile
           pnpm --filter @miiror/web build
           tar -czf out/web.tar.gz -C web/dist .
@@ -70,7 +69,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     # Only this job can ask for a Google token, and it runs no code from the
-    # repo or its dependencies.
+    # repo or its dependencies. Like the rest of this file it uses GitHub's own
+    # actions only: the repo doesn't allow third-party ones.
     permissions:
       id-token: write
     env:
@@ -81,13 +81,25 @@ jobs:
           name: release
           path: out
 
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
-        with:
-          project_id: ${{ vars.GCP_PROJECT_ID }}
-          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
-
-      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      # Workload Identity Federation with the runner's own gcloud. The file it
+      # writes is not a key: it tells gcloud to trade this job's GitHub OIDC
+      # token for a Google token that lasts 1 hour.
+      - name: Authenticate to Google Cloud
+        env:
+          PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          PROJECT: ${{ vars.GCP_PROJECT_ID }}
+        run: |
+          umask 077
+          gcloud iam workload-identity-pools create-cred-config "$PROVIDER" \
+            --service-account "$SERVICE_ACCOUNT" \
+            --credential-source-url "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https://iam.googleapis.com/${PROVIDER}" \
+            --credential-source-headers "Authorization=Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            --credential-source-type json \
+            --credential-source-field-name value \
+            --output-file "$RUNNER_TEMP/gcp-credentials.json"
+          gcloud auth login --cred-file "$RUNNER_TEMP/gcp-credentials.json" --quiet
+          gcloud config set project "$PROJECT"
 
       - name: Upload
         run: |
