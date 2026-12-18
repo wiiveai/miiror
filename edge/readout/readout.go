@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wiiveai/miiror/edge/counts"
 	"github.com/wiiveai/miiror/edge/ja4"
 	"github.com/wiiveai/miiror/edge/peek"
 	"github.com/wiiveai/miiror/edge/tcpfp"
@@ -35,7 +36,8 @@ type Readout struct {
 	DNS         *DNS     `json:"dns,omitempty"`
 	LogTTLHours int      `json:"logTtlHours"`
 
-	TCP *tcpfp.Readout `json:"tcp,omitempty"`
+	TCP    *tcpfp.Readout `json:"tcp,omitempty"`
+	Rarity *counts.Salt   `json:"rarity,omitempty"`
 }
 
 type IP struct {
@@ -76,6 +78,8 @@ type Handler struct {
 
 	// TCP is nil when the edge may not capture packets: tcp is then left out.
 	TCP *tcpfp.Sniffer
+
+	Counts *counts.Store // nil leaves rarity out
 }
 
 func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -91,6 +95,7 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.DNSToken != nil {
 		out.DNS = &DNS{Token: h.DNSToken()}
 	}
+	out.Rarity = h.Counts.Salt()
 	out.Ms = float64(time.Since(start).Microseconds()) / 1000
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
