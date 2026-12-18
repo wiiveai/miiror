@@ -18,6 +18,8 @@ The miiror.com client: Vite and TypeScript, no framework, nothing loaded from an
 |---|---|
 | `src/particles` | the WebGL layer and its 6 shapes |
 | `src/signals` | one file per browser signal, plus the device ID hash |
+| `src/fingerprint` | sections 03 and 04: the 2-read noise check, the 8-part device ID, the reveal rules, the laptop-age table (`machines.ts`) and the rarity estimate (`rarity.ts`) |
+| `src/rarity` | the opt-in count: the one button that sends anything, and all it sends is SHA-256(salt:ID) |
 | `src/sections` | `s01` to `s09`, the footer and the scroll tracker |
 | `src/replay` | the in-memory recorder, the replay and the typing rhythm box |
 | `src/share` | the share card and its 2 buttons |

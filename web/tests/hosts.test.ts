@@ -42,11 +42,12 @@ describe('hosts', () => {
   const calls = (name: string) => sources.flatMap(([file, text]) =>
     [...text.matchAll(new RegExp(`\\b${name}\\s*\\(([^,)]*)([,)])`, 'g'))].map((m) => `${file} ${m[1].trim()}${m[2] === ',' ? ' +' : ''}`)).sort();
 
-  it('fetches the readout, the trace, the DNS answer and the one-time name, and nothing else', () => {
+  it('fetches the readout, the trace, the DNS answer, the one-time name and the opt-in rarity count, and nothing else', () => {
     expect(calls('fetch')).toEqual([
       'src/live/api.ts \'/api/trace\' +',
       'src/live/api.ts `/api/dns/${token}` +',
       'src/live/api.ts `https://${token}.d.${location.hostname}/x` +',
+      'src/rarity/count.ts \'/api/rarity\' +',
       'src/readout/fetch.ts \'/api/readout\' +',
     ]);
   });
@@ -73,6 +74,18 @@ describe('hosts', () => {
     expect(api).toMatch(/export type CountEvent = 'visit' \| 'shared' \| 'section07' \| 'share' \| 'wiive';/);
     expect(api).toMatch(/export function count\(event: CountEvent\)/);
     expect(sources.filter(([, text]) => /sendBeacon/.test(text)).map(([file]) => file)).toEqual(['src/live/api.ts']);
+  });
+
+  it('sends the rarity count only from a click on its button', () => {
+    const text = (file: string) => sources.find(([f]) => f === file)?.[1] ?? '';
+    // sendCount is named in the file that defines it and in the one that owns the button, and nowhere else.
+    expect(sources.filter(([, t]) => /\bsendCount\b/.test(t)).map(([f]) => f).sort()).toEqual(['src/rarity/count.ts', 'src/rarity/optin.ts']);
+    // In optin.ts the only call is `send(`, and it sits inside the click listener.
+    const optin = text('src/rarity/optin.ts');
+    expect(optin.match(/\bsend\(/g)).toHaveLength(1);
+    expect(optin).toMatch(/addEventListener\('click', async \(\) => \{[^}]*\bsend\(/);
+    // Nothing in src/rarity can reach the signals, the fingerprint or the accessibility settings.
+    for (const file of ['src/rarity/count.ts', 'src/rarity/optin.ts']) expect(text(file)).not.toMatch(/from '\.\.\/(signals|fingerprint|sections|replay|share)/);
   });
 
   it('has no other way to send anything', () => {

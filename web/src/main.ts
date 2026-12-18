@@ -3,6 +3,7 @@ import './styles/main.css';
 import { $, $$ } from './dom';
 import { live } from './live';
 import { createParticles } from './particles';
+import { finishFingerprint } from './fingerprint';
 import { fetchReadout } from './readout/fetch';
 import { createRecorder } from './replay/recorder';
 import type { Ctx, Section } from './sections/ctx';
@@ -44,6 +45,7 @@ particles.start();
 // One request for the readout. src/live makes the few that follow it. Everything else is read from the browser itself.
 const { readout, at: readoutAt } = await fetchReadout();
 const signals = collectSignals();
+await finishFingerprint(signals, readout);
 particles.setSeed(signals.seed);
 
 const ctx: Ctx = { signals, readout, readoutAt, particles, hud, toast, recorder, secs, dwell };
