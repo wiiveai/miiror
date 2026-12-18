@@ -149,6 +149,11 @@ test('a full visit sends nothing the visitor made, stores nothing, asks for noth
   // Guardrails 7 and 8: the card.
   expect(probe.card.length).toBeGreaterThan(8);
   expect(probe.card.filter((t) => !CARD_TEXT.some((re) => re.test(t))), 'text on the card that is not a fixed word or a bare count').toEqual([]);
+  // The last drawing, word for word: the fixed copy, the count the page itself shows, and the 0. A bare number that isn't that count fails.
+  const signalsRead = (await page.locator('#chipN').textContent())!;
+  expect(Number(signalsRead)).toBeGreaterThan(10);
+  expect(probe.card.slice(probe.card.lastIndexOf('miiror')), 'the card as last drawn')
+    .toEqual(['miiror', 'Trackable', 'without a', 'single cookie.', signalsRead, 'signals read about me', '0', 'cookies used', 'See yours at miiror.com']);
   expect(probe.cardImages, 'images drawn onto the card').toBe(0);
   const offCard = [CANARY, 'canary', deviceId, employer, 'Example', 'Dallas', 'Texas', 'United States', 'reduce', 'forced', ...deviceId.split('·'), ...logValues.filter((v) => v.length > 3)];
   for (const s of offCard) expect(probe.card.some((t) => t.includes(s)), `the card shows "${s}"`).toBe(false);
