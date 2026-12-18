@@ -10,6 +10,10 @@ locals {
   #   releases/  edge binary and web build per commit, written by the deploy workflow
   releases_prefix = "releases/"
 
+  # Where the geo-refresh workflow uploads. miiror-deploy copies datasets/ to
+  # /opt/miiror/datasets, and the edge reads GEO_DIR=/opt/miiror/datasets/geo.
+  geo_prefix = "datasets/geo/"
+
   services = [
     "cloudresourcemanager.googleapis.com",
     "compute.googleapis.com",
