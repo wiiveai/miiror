@@ -17,13 +17,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wiiveai/miiror/edge/geo"
 	"github.com/wiiveai/miiror/edge/ja4"
 	"github.com/wiiveai/miiror/edge/peek"
 )
 
-// Readout mirrors the contract. Fields the edge can't fill yet (geo,
-// network, anonymizer, tcp, dns, tls.library) are not declared, so they
-// can't be sent by accident.
+// Readout mirrors the contract. Fields the edge can't fill yet (tcp, dns,
+// tls.library) are not declared, so they can't be sent by accident.
 type Readout struct {
 	V           int      `json:"v"`
 	Ms          float64  `json:"ms"`
@@ -32,6 +32,11 @@ type Readout struct {
 	H2          *H2      `json:"h2,omitempty"`
 	Headers     *Headers `json:"headers,omitempty"`
 	LogTTLHours int      `json:"logTtlHours"`
+
+	// From edge/geo, filled in geo.go.
+	Geo        *Geo        `json:"geo,omitempty"`
+	Network    *Network    `json:"network,omitempty"`
+	Anonymizer *Anonymizer `json:"anonymizer,omitempty"`
 }
 
 type IP struct {
@@ -62,6 +67,7 @@ type Headers struct {
 // Handler answers GET /api/readout.
 type Handler struct {
 	LogTTLHours int
+	Geo         *geo.DB // nil: no geo, network or anonymizer
 }
 
 func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -72,6 +78,7 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	start := time.Now()
 	out := Build(r, peek.FromContext(r.Context()))
+	h.lookup(r, out)
 	out.LogTTLHours = h.LogTTLHours
 	out.Ms = float64(time.Since(start).Microseconds()) / 1000
 	w.Header().Set("Content-Type", "application/json")

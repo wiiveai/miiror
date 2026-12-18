@@ -16,12 +16,13 @@
       "city": { "type": "string" }, "region": { "type": "string" }, "country": { "type": "string" },
       "lat": { "type": "number" }, "lon": { "type": "number" },
       "radiusKm": { "type": "number", "description": "The database's own accuracy radius." },
-      "source": { "type": "string", "description": "Dataset name and date, shown on the page." } } },
+      "source": { "type": "string", "description": "Dataset name and date, shown on the page." },
+      "sourceUrl": { "type": "string", "description": "Optional. Where the dataset's licence says the source line must link. The page prints source as a link to it." } } },
     "network": { "type": "object", "additionalProperties": false, "properties": {
       "asn": { "type": "integer" }, "owner": { "type": "string" },
       "kind": { "enum": ["isp", "company", "university", "hosting", "mobile", "unknown"] },
       "rdns": { "type": "string" } } },
-    "anonymizer": { "type": "object", "additionalProperties": false, "properties": {
+    "anonymizer": { "type": "object", "additionalProperties": false, "description": "tor is true or false whenever the Tor exit list is loaded. vpn, proxy and datacenter are sent only when true: the address is on a published list. Left out means not on a list, never not a VPN.", "properties": {
       "vpn": { "type": "boolean" }, "proxy": { "type": "boolean" }, "tor": { "type": "boolean" }, "datacenter": { "type": "boolean" } } },
     "tls": { "type": "object", "additionalProperties": false, "properties": {
       "ja4": { "type": "string" }, "library": { "type": "string" },
