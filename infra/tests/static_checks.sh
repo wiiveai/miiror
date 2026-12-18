@@ -97,7 +97,7 @@ if grep -qE '^(PrivateNetwork|PrivateUsers)=(true|yes|on|1)$' "$unit"; then
   fail "miiror-edge.service must not set PrivateNetwork or PrivateUsers: either takes the SYN capture away"
 fi
 
-# 8. The accounts the workflows upload as can create objects and can't read
+# 8. The 3 accounts the workflows upload as can create objects and can't read
 #    them. "gcloud storage cp" and "rsync", and gsutil, read the destination
 #    first and are refused, so uploads go through tools/gcs-put.sh. The deploy
 #    reaches the VM as a service account with no terminal: through IAP, with
@@ -107,9 +107,14 @@ if [[ -d "$workflows" ]]; then
   if grep -nE '^[^#]*(gcloud[[:space:]]+(alpha[[:space:]]+|beta[[:space:]]+)?storage[[:space:]]+(cp|mv|rsync)|gsutil)\b' "$workflows"/*.yml; then
     fail "a workflow must upload with tools/gcs-put.sh: its account can't read the bucket, and gcloud storage reads before it writes"
   fi
-  for f in deploy.yml geo-refresh.yml; do
+  for f in deploy.yml geo-refresh.yml trackers.yml; do
     grep -qE 'tools/gcs-put\.sh"? ' "$workflows/$f" || fail "$f must upload with tools/gcs-put.sh"
   done
+  # shellcheck disable=SC2016
+  grep -qE 'gcs-put\.sh"? --sync [^ ]+ "gs://\$BUCKET/datasets/trackers/"$' "$workflows/trackers.yml" || fail "trackers.yml must upload with --sync to datasets/trackers/, closing / included: its account can list that prefix and no other"
+  if grep -lE 'gcs-put\.sh"? --sync ' "$workflows"/*.yml | grep -v '/trackers\.yml$'; then
+    fail "only trackers.yml may upload with --sync: no other account can list"
+  fi
   grep -qE 'gcs-put\.sh"? --replace ' "$workflows/geo-refresh.yml" || fail "geo-refresh.yml writes the same names every week, so it must upload with --replace"
   if grep -qE 'gcs-put\.sh"? --replace ' "$workflows/deploy.yml"; then
     fail "deploy.yml must not upload with --replace: the deploy account can't delete"

@@ -65,14 +65,20 @@ jobs:
     if: vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.GCP_TRACKERS_SERVICE_ACCOUNT != '' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # Only this job can ask for a Google token, and it runs no code from the repo or its dependencies:
-    # it downloads the artifact, checks the file names and copies them. The token is for an account that
-    # can write under datasets/trackers/ and nowhere else.
+    # Only this job can ask for a Google token. It runs none of the repo's packages, and one file from
+    # the repo: tools/gcs-put.sh, the upload script. It downloads the artifact, checks the file names and
+    # uploads them. The token is for an account that can write under datasets/trackers/ and nowhere else.
     permissions:
       id-token: write
     env:
       BUCKET: ${{ vars.GCP_BUCKET }}
     steps:
+      # The upload script and nothing else from the repo.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/gcs-put.sh
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: trackers
@@ -119,5 +125,11 @@ jobs:
           gcloud config set project "$PROJECT"
       # Makes datasets/trackers/ equal to this snapshot: new files replace old ones, and a site that left
       # the dataset loses its file.
+      #
+      # The trackers account can create, delete and list objects under datasets/trackers/ and can't read
+      # them. "gcloud storage rsync" lists datasets/trackers with no closing "/" and reads the bucket
+      # first, so it is refused. tools/gcs-put.sh --sync creates every file, lists datasets/trackers/ and
+      # deletes what the snapshot does not hold. Until the last request lands the bucket holds a mix of
+      # 2 snapshots, which the VM refuses: it matches every file against _sha256sums.
       - name: Upload to the bucket
-        run: gcloud storage rsync --recursive --delete-unmatched-destination-objects snapshot "gs://$BUCKET/datasets/trackers"
+        run: bash tools/gcs-put.sh --sync snapshot "gs://$BUCKET/datasets/trackers/"

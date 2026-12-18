@@ -54,7 +54,7 @@ jobs:
       - name: tofu test
         run: tofu test
 
-      # No load balancer, no CDN, no IAM grant beyond the 9 listed in the
+      # No load balancer, no CDN, no IAM grant beyond the 11 listed in the
       # script, no flow or firewall logs, no service account key, and no
       # workflow that uploads with a command that reads the bucket first.
       - name: Static checks
