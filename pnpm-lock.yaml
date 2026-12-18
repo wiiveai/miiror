@@ -8,6 +8,12 @@ importers:
 
   .: {}
 
+  jobs/trackers:
+    dependencies:
+      mmdb-lib:
+        specifier: 3.0.5
+        version: 3.0.5
+
   web:
     devDependencies:
       '@playwright/test':
@@ -446,6 +452,10 @@ packages:
   minimist@1.2.8:
     resolution: {integrity: sha512-2yyAR8qBkN3YuheJanUpWC5U3bb5osDywNB8RzDVlDwDHbocAJveqqj1u8+SVD7jkWT4yvsHCpWqqWqAxb0zCA==}
 
+  mmdb-lib@3.0.5:
+    resolution: {integrity: sha512-fBhq5SQHKXwL4dPwF4/Xesw6Ai5nsPlft7RWQwBOm5fhfrQs0r1dR7FbLCaaKH9pkub2s4BKrHAeZUjq+KrX7g==}
+    engines: {node: '>=10', npm: '>=6'}
+
   nanoid@3.3.20:
     resolution: {integrity: sha512-uKdg2G3GNCKQn9byYOpxbGqrT2fGO5KRt5J/8b3pok8rT6qxGWF6hxMyJiEYtAf+FVyYuD9hRaDqX5uPFYJ4ZQ==}
     engines: {node: ^10 || ^12 || ^13.7 || ^14 || >=15.0.1}
@@ -876,6 +886,8 @@ snapshots:
       '@jridgewell/sourcemap-codec': 1.6.0
 
   minimist@1.2.8: {}
+
+  mmdb-lib@3.0.5: {}
 
   nanoid@3.3.20: {}
 

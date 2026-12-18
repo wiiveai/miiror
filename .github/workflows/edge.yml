@@ -1,0 +1,32 @@
+name: edge
+
+on:
+  pull_request:
+    paths: ["edge/**", "contract/**", ".github/workflows/edge.yml"]
+  push:
+    branches: [main]
+    paths: ["edge/**", "contract/**", ".github/workflows/edge.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: edge
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: edge/go.mod
+          cache-dependency-path: edge/go.sum
+      - name: gofmt
+        run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test -race ./...
+      - name: build one static binary
+        run: |
+          CGO_ENABLED=0 go build -trimpath -o edge .
+          file edge | grep -q "statically linked"

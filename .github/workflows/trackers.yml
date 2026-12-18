@@ -1,0 +1,58 @@
+name: trackers
+
+# Rebuilds the section 05 tracker snapshot once a week and keeps it as an artifact.
+# The dataset version is pinned in jobs/trackers/config.json. A weekly run refreshes where the servers are.
+on:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trackers
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Where the location database the edge uses can be downloaded, and its SHA-256. Both are repository
+      # variables and are changed together. A URL with no hash, or a file that does not match, fails the run.
+      GEO_MMDB_URL: ${{ vars.GEO_MMDB_URL }}
+      GEO_MMDB_SHA256: ${{ vars.GEO_MMDB_SHA256 }}
+    steps:
+      # Only GitHub's own actions, each pinned to a commit. jobs/trackers/test/workflow.test.mjs fails on anything else.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      # pnpm comes from corepack, which ships with Node and checks the hash in package.json's packageManager.
+      - run: corepack enable pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @miiror/jobs-trackers test
+      - name: Build the snapshot
+        run: node jobs/trackers/build.mjs
+      - name: Fetch the location database
+        if: env.GEO_MMDB_URL != ''
+        run: curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 600 --output "$RUNNER_TEMP/geo.mmdb" "$GEO_MMDB_URL"
+      - name: Locate the servers
+        if: env.GEO_MMDB_URL != ''
+        # locate.mjs checks the file against the hash before it parses it, and stops when the hash is missing or wrong.
+        run: node jobs/trackers/locate.mjs --mmdb "$RUNNER_TEMP/geo.mmdb" --mmdb-sha256 "$GEO_MMDB_SHA256"
+      - name: Say so when the servers were not located
+        if: env.GEO_MMDB_URL == ''
+        run: echo "::warning::GEO_MMDB_URL is not set, so this snapshot has no server places."
+      - name: Print the credit line
+        run: node -e "console.log(require('./data/trackers/_meta.json').line)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trackers
+          path: data/trackers
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
