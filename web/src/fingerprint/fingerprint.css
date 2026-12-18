@@ -1,4 +1,8 @@
 /* Section 04 extras: the rarity estimate (the prototype's .rare) and the noise line. */
 .rare{margin-top:2rem;font-size:1.5rem;font-weight:700;letter-spacing:-.02em;line-height:1.15}
 .rare .tag{vertical-align:middle;margin-left:.4rem;letter-spacing:.08em}
+.optin{margin-top:1.5rem}
+.optin .btn{margin-top:12px}
+.optin .btn:disabled{opacity:.5;cursor:default;transform:none}
+.optin-out .rare{margin-top:1.25rem}
 .fp-noise{margin-top:1rem;color:var(--dim)}

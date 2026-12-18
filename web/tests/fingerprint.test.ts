@@ -11,7 +11,7 @@ import { EMPTY, type Fingerprint } from '../src/fingerprint/index';
 import { readKeyboard } from '../src/fingerprint/keyboard';
 import { MACHINES } from '../src/fingerprint/machines';
 import { canvasAltered, compare } from '../src/fingerprint/noise';
-import { countedRows, noiseLine, printRows, rarityLines, sameRows } from '../src/fingerprint/print';
+import { checkLine, countedRows, noiseLine, printRows, rarityLines, sameRows } from '../src/fingerprint/print';
 import { BITS, DATASET, estimateRarity } from '../src/fingerprint/rarity';
 import { reveals } from '../src/fingerprint/reveals';
 import { readVoiceList } from '../src/fingerprint/voices';
@@ -69,7 +69,7 @@ describe('the device ID', () => {
   it('says masked or blocked when a signal is missing', () => {
     const rows = components({ ...parts, gpu: null, canvas: null, audio: null, voices: [], cores: null });
     expect(rows.map((c) => [c.key, c.shown])).toEqual([
-      ['handshake signature', parts.ja4], ['system, from your packets', 'macOS'], ['graphics chip', 'masked by your browser'],
+      ['handshake signature', parts.ja4], ['system, from your packets', 'macOS'], ['graphics chip', 'not reported by your browser'],
       ['fonts found', '2 of 47'], ['drawing signature', 'blocked'], ['audio signature', 'blocked'],
     ]);
   });
@@ -79,6 +79,8 @@ describe('the rows that show the ID coming back', () => {
   it('claim a private window only where that was tested', () => {
     expect(sameRows({ chromium: true })).toEqual(['Normal window', 'Private window', 'After clearing cookies']);
     expect(sameRows({ chromium: false })).toEqual(['Normal window', 'After clearing cookies']);
+    expect(checkLine({ chromium: true })).toContain('private window');
+    expect(checkLine({ chromium: false })).toBe('Check us. Clear your cookies, reload and compare the ID.');
   });
 });
 

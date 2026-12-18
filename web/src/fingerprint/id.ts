@@ -35,7 +35,7 @@ export function components(p: IdParts): Component[] {
   const rows: (Component | null)[] = [
     p.ja4 ? { key: 'handshake signature', shown: p.ja4, hashed: p.ja4 } : null,
     p.tcpOs ? { key: 'system, from your packets', shown: p.tcpOs, hashed: p.tcpOs } : null,
-    { key: 'graphics chip', shown: p.gpu || 'masked by your browser', hashed: p.gpu },
+    { key: 'graphics chip', shown: p.gpu || 'not reported by your browser', hashed: p.gpu },
     { key: 'fonts found', shown: `${p.fonts.length} of ${p.fontsTried}`, hashed: p.fonts.join(',') },
     { key: 'drawing signature', shown: p.canvasNoisy ? NOISE : p.canvas || 'blocked', hashed: p.canvasNoisy ? null : p.canvas },
     { key: 'audio signature', shown: p.audioNoisy ? NOISE : p.audio || 'blocked', hashed: p.audioNoisy ? null : p.audio },

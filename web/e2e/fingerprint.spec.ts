@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, expect, test, type Page } from '@playwright/test';
@@ -198,3 +199,65 @@ for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
     expect(await page.evaluate(() => (window as unknown as { __asked: string[] }).__asked)).toEqual(['location']);
   });
 }
+
+test.describe('the opt-in rarity count', () => {
+  const SALT = '00112233445566778899aabbccddeeff';
+  const withSalt = async (page: Page, answer: { status: number; body: string }) => {
+    const posts: { body: string; headers: Record<string, string> }[] = [];
+    const fixture = JSON.parse(readFileSync(new URL('../fixtures/readout.json', import.meta.url), 'utf8'));
+    await page.route('**/api/readout', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...fixture, rarity: { salt: SALT, rotatesDays: 30 } }) }));
+    await page.route('**/api/rarity', (route) => {
+      posts.push({ body: route.request().postData() ?? '', headers: route.request().headers() });
+      return route.fulfill({ status: answer.status, contentType: 'application/json', body: answer.body });
+    });
+    return posts;
+  };
+
+  for (const vp of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    test(`sends SHA-256(salt:ID) and nothing else, only after the button is pressed, at ${vp.width} x ${vp.height}`, async ({ page }) => {
+      await page.setViewportSize(vp);
+      await page.emulateMedia({ reducedMotion: 'reduce', forcedColors: 'active' });
+      const posts = await withSalt(page, { status: 200, body: '{"same":1,"total":1204}' });
+      const others: string[] = [];
+      page.on('request', (r) => { if (r.method() !== 'GET') others.push(`${r.method()} ${new URL(r.url()).pathname}`); });
+      await ready(page);
+      for (const id of ['s2', 's3', 's4', 's5', 's6', 's7', 's8', 's9', 's4']) { await page.locator(`#${id}`).evaluate((el) => el.scrollIntoView()); await page.waitForTimeout(150); }
+      expect(posts, 'nothing is sent before the press').toEqual([]);
+      expect(others).toEqual([]);
+
+      await expect(page.locator('#s4 .optin')).toContainText('The server keeps a salted count for up to 30 days, then deletes it.');
+      await expect(page.locator('#s4 .optin')).toContainText('Nothing is sent unless you press.');
+      await expect(page.locator('#s4 .rare .tag').first()).toHaveText('AN ESTIMATE');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), 'no sideways scroll').toBe(true);
+
+      const id = (await page.locator('#devid').textContent())!;
+      await page.locator('#rarityBtn').click();
+      await expect(page.locator('#s4 .optin-out')).toContainText("Nobody else has sent this ID. It's 1 of 1,204 counted.");
+      await expect(page.locator('#s4 .optin-out .tag')).toHaveText('A COUNT');
+      await expect(page.locator('#rarityBtn')).toHaveCount(0);
+
+      expect(posts).toHaveLength(1);
+      expect(others).toEqual(['POST /api/rarity']);
+      const hash = createHash('sha256').update(`${SALT}:${id.replace(/·/g, '')}`).digest('hex');
+      expect(JSON.parse(posts[0].body)).toEqual({ salt: SALT, hash });
+      // No cookie, and nothing about the visitor in the body: not the ID, not the accessibility settings that are on.
+      expect(posts[0].headers.cookie).toBeUndefined();
+      expect(posts[0].body).not.toMatch(new RegExp(`${id.replace(/·/g, '|')}|reduced|forced|motion|Example`, 'i'));
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), 'no sideways scroll after the answer').toBe(true);
+    });
+  }
+
+  test('says nothing was counted when the salt has rotated, and claims no number', async ({ page }) => {
+    await withSalt(page, { status: 409, body: 'salt rotated' });
+    await ready(page);
+    await page.locator('#rarityBtn').click();
+    await expect(page.locator('#s4 .optin-out')).toContainText('nothing was counted');
+    await expect(page.locator('#s4 .optin-out .rare')).toHaveCount(0);
+  });
+
+  test('shows no button when the edge sends no salt', async ({ page }) => {
+    await ready(page);
+    await expect(page.locator('#rarityBtn')).toHaveCount(0);
+    await expect(page.locator('#s4 .rare .tag')).toHaveText('AN ESTIMATE');
+  });
+});

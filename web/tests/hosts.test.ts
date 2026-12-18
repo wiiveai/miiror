@@ -38,10 +38,24 @@ describe('hosts', () => {
     expect(refs.filter((r) => !/^(\/(?!\/)|data:)/.test(r))).toEqual([]);
   });
 
-  it('makes its one request in one place, to a same-origin path', () => {
-    const callers = sources.filter(([, text]) => /\bfetch\s*\(/.test(text)).map(([file]) => file);
-    expect(callers).toEqual(['src/readout/fetch.ts']);
-    expect(sources.find(([file]) => file === 'src/readout/fetch.ts')?.[1]).toMatch(/fetch\('\/api\/readout'/);
+  it('makes requests in 2 places only, each to a same-origin path: the readout, and the opt-in rarity count', () => {
+    const text = (file: string) => sources.find(([f]) => f === file)?.[1] ?? '';
+    const callers = sources.filter(([, t]) => /\bfetch\s*\(/.test(t)).map(([file]) => file).sort();
+    expect(callers).toEqual(['src/rarity/count.ts', 'src/readout/fetch.ts']);
+    expect(text('src/readout/fetch.ts')).toMatch(/fetch\('\/api\/readout'/);
+    expect(text('src/rarity/count.ts').match(/\bfetch\s*\(\s*'[^']*'/g)).toEqual(["fetch('/api/rarity'"]);
+  });
+
+  it('sends the rarity count only from a click on its button', () => {
+    const text = (file: string) => sources.find(([f]) => f === file)?.[1] ?? '';
+    // sendCount is named in the file that defines it and in the one that owns the button, and nowhere else.
+    expect(sources.filter(([, t]) => /\bsendCount\b/.test(t)).map(([f]) => f).sort()).toEqual(['src/rarity/count.ts', 'src/rarity/optin.ts']);
+    // In optin.ts the only call is `send(`, and it sits inside the click listener.
+    const optin = text('src/rarity/optin.ts');
+    expect(optin.match(/\bsend\(/g)).toHaveLength(1);
+    expect(optin).toMatch(/addEventListener\('click', async \(\) => \{[^}]*\bsend\(/);
+    // Nothing in src/rarity can reach the signals, the fingerprint or the accessibility settings.
+    for (const file of ['src/rarity/count.ts', 'src/rarity/optin.ts']) expect(text(file)).not.toMatch(/from '\.\.\/(signals|fingerprint|sections|replay|share)/);
   });
 
   it('has no other way to send anything', () => {

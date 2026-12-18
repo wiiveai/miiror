@@ -32,6 +32,10 @@ export const countedRows = (rows: readonly Row[]): string[] => rows.filter((r) =
 export const sameRows = (fp: Pick<Fingerprint, 'chromium'>): string[] =>
   ['Normal window', ...(fp.chromium ? ['Private window'] : []), 'After clearing cookies'];
 
+/** The dare under the list. It names a private window only where `sameRows` does. */
+export const checkLine = (fp: Pick<Fingerprint, 'chromium'>): string =>
+  (fp.chromium ? 'Check us. Open this page in a private window and compare the ID.' : 'Check us. Clear your cookies, reload and compare the ID.');
+
 /** Said under the table when the browser fights back. Null when both signatures read clean. It names the check that caught each one. */
 export function noiseLine(fp: Pick<Fingerprint, 'canvas' | 'audio'>): string | null {
   const hit = (['canvas', 'audio'] as const).filter((k) => fp[k].noisy);
