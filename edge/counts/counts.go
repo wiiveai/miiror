@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -128,6 +129,10 @@ type Store struct {
 	cfg   Config
 	st    state
 	dirty bool
+	// saveMu orders the disk writes. It is taken before mu is let go, so
+	// two saves reach the disk in the order they were encoded, and no
+	// request waits on the disk.
+	saveMu sync.Mutex
 	// Now is the clock. Tests replace it.
 	Now func() time.Time
 }
@@ -156,11 +161,12 @@ func Open(c Config) (*Store, error) {
 		}
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if err := s.rotate(); err != nil {
+		s.mu.Unlock()
 		return nil, err
 	}
-	return s, s.save()
+	s.dirty = true
+	return s, s.saveAndUnlock()
 }
 
 // rotate replaces the salt and drops every hash once the period the salt
@@ -309,32 +315,68 @@ func (s *Store) Stats() Stats {
 
 // Flush saves the counters if they changed since the last save.
 func (s *Store) Flush() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.rotate(); err != nil {
-		return err
-	}
-	if !s.dirty {
+	if s == nil {
 		return nil
 	}
-	return s.save()
+	s.mu.Lock()
+	if err := s.rotate(); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	return s.saveAndUnlock()
 }
 
-// save writes the file whole and renames it into place, so a crash leaves
-// the old file or the new one. Callers hold mu.
-func (s *Store) save() error {
+// saveAndUnlock writes the file whole, syncs it and renames it into place,
+// so a crash or a power cut leaves the old file or the new one, never an
+// empty or half-written one. Callers hold mu, and it is released here before
+// the disk is touched: only the encoding happens under it.
+func (s *Store) saveAndUnlock() error {
+	if !s.dirty {
+		s.mu.Unlock()
+		return nil
+	}
 	b, err := json.Marshal(&s.st)
 	if err != nil {
-		return err
-	}
-	tmp := s.cfg.File + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, s.cfg.File); err != nil {
+		s.mu.Unlock()
 		return err
 	}
 	s.dirty = false
+	s.saveMu.Lock()
+	s.mu.Unlock()
+	err = writeFileSynced(s.cfg.File, b)
+	s.saveMu.Unlock()
+	if err != nil {
+		s.mu.Lock()
+		s.dirty = true
+		s.mu.Unlock()
+	}
+	return err
+}
+
+func writeFileSynced(file string, b []byte) error {
+	tmp := file + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, file); err != nil {
+		return err
+	}
+	// Sync the folder too, or the rename itself can be lost.
+	if d, err := os.Open(filepath.Dir(file)); err == nil {
+		d.Sync()
+		d.Close()
+	}
 	return nil
 }
 
@@ -377,11 +419,56 @@ func ownPage(r *http.Request) bool {
 	return v == "" || v == "same-origin"
 }
 
+// A page load sends at most 5 beacons and 1 or 2 rarity posts. One
+// connection gets ConnBurst posts at once and one more every ConnRefill, and
+// 429 past that, so one HTTP/2 connection can't drive the counters or the
+// hash table at the speed of its streams. The budget lives with the
+// connection and is gone when it closes: it is not keyed by address and
+// nothing about it is written anywhere.
+const (
+	ConnBurst  = 12
+	ConnRefill = 5 * time.Second
+)
+
+type budget struct {
+	mu     sync.Mutex
+	tokens int
+	last   time.Time
+}
+
+func (b *budget) take(now time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if n := int(now.Sub(b.last) / ConnRefill); n > 0 {
+		b.tokens = min(ConnBurst, b.tokens+n)
+		b.last = b.last.Add(time.Duration(n) * ConnRefill)
+	}
+	if b.tokens <= 0 {
+		return false
+	}
+	b.tokens--
+	return true
+}
+
+type budgetKey struct{}
+
+// ConnContext is an http.Server.ConnContext that gives each connection its
+// own budget of count and rarity posts. A request with no budget in its
+// context (a handler called directly in a test) is not limited.
+func ConnContext(ctx context.Context, _ net.Conn) context.Context {
+	return context.WithValue(ctx, budgetKey{}, &budget{tokens: ConnBurst, last: time.Now()})
+}
+
 func post(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return false
+	}
+	if b, _ := r.Context().Value(budgetKey{}).(*budget); b != nil && !b.take(time.Now()) {
+		w.Header().Set("Retry-After", strconv.Itoa(int(ConnRefill/time.Second)))
+		http.Error(w, "too many requests", http.StatusTooManyRequests)
 		return false
 	}
 	if !ownPage(r) {

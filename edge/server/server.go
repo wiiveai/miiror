@@ -62,9 +62,11 @@ func HTTPS(h http.Handler) *http.Server {
 	p.SetHTTP1(true)
 	p.SetUnencryptedHTTP2(true)
 	return &http.Server{
-		Handler:           h,
-		Protocols:         p,
-		ConnContext:       peek.ConnContext,
+		Handler:   h,
+		Protocols: p,
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+			return counts.ConnContext(peek.ConnContext(ctx, c), c)
+		},
 		ReadHeaderTimeout: firstBytesTimeout,
 		// No handler reads a body and the largest response is a font file,
 		// so these only ever cut off a client that stalls on purpose.
@@ -114,6 +116,20 @@ func Listen(ln net.Listener, cfg *tls.Config) net.Listener {
 	return &peek.Listener{Listener: ln, Config: cfg, FirstBytes: firstBytesTimeout}
 }
 
+// openCounts opens the counters. If it can't (the file is damaged, the disk
+// is full), the edge still serves the page and the readout, with counting
+// off: the count routes are 404 and the readout carries no rarity salt. The
+// file is left as it is for a person to look at. The numbers are not worth
+// the only server staying down.
+func openCounts(c counts.Config) *counts.Store {
+	st, err := counts.Open(c)
+	if err != nil {
+		log.Printf("counting is off until this is fixed and the edge restarts: %v", err)
+		return nil
+	}
+	return st
+}
+
 // Run serves until ctx ends.
 func Run(ctx context.Context, c Config) error {
 	tlsCfg, gate, err := tlsConfig(c)
@@ -126,11 +142,10 @@ func Run(ctx context.Context, c Config) error {
 	}
 	defer lg.Close()
 	go lg.Run(ctx, time.Minute)
-	if c.Store, err = counts.Open(c.Counts); err != nil {
-		return err
+	if c.Store = openCounts(c.Counts); c.Store != nil {
+		defer c.Store.Flush()
+		go c.Store.Run(ctx, time.Minute)
 	}
-	defer c.Store.Flush()
-	go c.Store.Run(ctx, time.Minute)
 
 	ln, err := net.Listen("tcp", c.Addr)
 	if err != nil {

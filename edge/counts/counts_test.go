@@ -1,6 +1,7 @@
 package counts
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -438,5 +439,77 @@ func TestFromEnv(t *testing.T) {
 	t.Setenv("STATS_TOKEN", "short")
 	if _, err := FromEnv(); err == nil {
 		t.Error("a short STATS_TOKEN was accepted")
+	}
+}
+
+func TestConnBudget(t *testing.T) {
+	s, _, _ := newStore(t)
+	h := mux(s)
+	ctx := ConnContext(context.Background(), nil)
+	post := func(path string) int {
+		r := httptest.NewRequest("POST", "https://miiror.com"+path, nil).WithContext(ctx)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	for i := 0; i < ConnBurst; i++ {
+		if code := post("/api/count/visit"); code != http.StatusNoContent {
+			t.Fatalf("post %d: status %d", i, code)
+		}
+	}
+	if code := post("/api/count/visit"); code != http.StatusTooManyRequests {
+		t.Errorf("past the budget: status %d", code)
+	}
+	if code := post("/api/rarity"); code != http.StatusTooManyRequests {
+		t.Errorf("rarity past the budget: status %d", code)
+	}
+	if n := s.Stats().Days[0].Visits; n != ConnBurst {
+		t.Errorf("%d visits, want %d", n, ConnBurst)
+	}
+
+	// It refills one post per ConnRefill, up to ConnBurst and no further.
+	t0 := time.Unix(1_800_000_000, 0)
+	b := &budget{last: t0}
+	if b.take(t0.Add(ConnRefill - time.Millisecond)) {
+		t.Error("a post was allowed before the refill")
+	}
+	if !b.take(t0.Add(ConnRefill)) || b.take(t0.Add(ConnRefill)) {
+		t.Error("one refill should allow exactly one post")
+	}
+	n := 0
+	for b.take(t0.Add(1000 * ConnRefill)) {
+		n++
+	}
+	if n != ConnBurst {
+		t.Errorf("after a long idle: %d posts, want %d", n, ConnBurst)
+	}
+}
+
+// A save that fails keeps the counts in memory and tries again, and the
+// file on disk is never a partial one.
+func TestFailedSaveIsRetried(t *testing.T) {
+	s, _, file := newStore(t)
+	s.Count("visit")
+	before, _ := os.ReadFile(file)
+	// A folder where the temporary file goes makes the write fail.
+	if err := os.Mkdir(file+".tmp", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Flush(); err == nil {
+		t.Fatal("the save did not fail")
+	}
+	if after, _ := os.ReadFile(file); string(after) != string(before) {
+		t.Errorf("a failed save changed the file: %s", after)
+	}
+	os.Remove(file + ".tmp")
+	if err := s.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(file); !strings.Contains(string(b), `"visits":1`) {
+		t.Errorf("the count was dropped after a failed save: %s", b)
+	}
+	var nilStore *Store
+	if err := nilStore.Flush(); err != nil {
+		t.Error(err)
 	}
 }
