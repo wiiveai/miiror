@@ -13,7 +13,7 @@ The Go service on the VM. It ends TLS itself, answers `GET /api/readout` and ser
 - Sends `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and a `Content-Security-Policy` on every response. The policy is `default-src 'self'` plus `data:` and `blob:` images and inline style attributes, which is what `web` uses. It names no other host.
 - Takes the visitor's address from the TCP connection only. `X-Forwarded-For` and headers like it are never read.
 - Drops a client that stalls: 10 seconds to finish the TLS handshake and the request headers, 30 seconds for a request, 60 for a response, 2 minutes idle.
-- Makes no outbound request while serving a visit. The only calls out are to the ACME server, from a background task that loads certificates before visitors can use them.
+- Makes no outbound request while serving a visit, with one exception: `GET /api/trace` sends ICMP echo probes to the address that asked. The only other calls out are to the ACME server, from a background task that loads certificates before visitors can use them.
 
 ## Layout
 
@@ -25,6 +25,7 @@ The Go service on the VM. It ends TLS itself, answers `GET /api/readout` and ser
 | `peek` | the listener: TLS, plus the copy of the hello and the first HTTP/2 frames |
 | `readout` | builds the JSON from one request |
 | `reqlog` | the log file and its expiry |
+| `trace` | `GET /api/trace`: the route from the edge to the visitor, and its rate limit |
 | `server` | routing, static files, ACME, the redirect |
 
 ## Build and test
@@ -61,6 +62,16 @@ LISTEN_ADDR=127.0.0.1:8443 REDIRECT_ADDR=127.0.0.1:8080 LOG_FILE=./requests.log 
   TLS_CERT_FILE=cert.pem TLS_KEY_FILE=key.pem STATIC_DIR=../web/dist ./edge
 curl -k https://localhost:8443/api/readout
 ```
+
+## `GET /api/trace`
+
+Returns `{ v, ms, route }`, where `route` is described in `contract/readout.schema.json`. It has no setting and reads no environment name.
+
+- The target is the address of the TCP connection the request arrived on. No query parameter, header or body is read, so a request can't name another target. A loopback or private address is not probed.
+- One trace per address per 10 minutes (an IPv6 address counts as its /64) and 20 at once. Over either limit it returns 429 with `Retry-After`. The table of recent addresses is in memory only and an entry is dropped after 10 minutes. Traces are written to no log.
+- It sends one ICMP echo request per TTL, 20 ms apart, up to TTL 30, and one more to each TTL that stayed silent after 1 s. That is at most 60 small packets per trace. It stops when the visitor's address answers, and after 3.5 s it returns the hops it has.
+- Each hop has its masked address and round-trip time. Owner and city come from `edge/geo` through `trace.Locate`, which `server.go` passes as `nil` until that package is on main. The last hop is `you` and carries no address, owner or city.
+- It opens a raw ICMP socket per trace, which needs `CAP_NET_RAW`. Without it the endpoint returns 503. The firewall has to let ICMP "time exceeded", "destination unreachable" and "echo reply" (and their ICMPv6 forms) back in.
 
 ## `tls.real` and `tls.match`
 
