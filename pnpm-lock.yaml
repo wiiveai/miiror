@@ -8,4 +8,20 @@ importers:
 
   .: {}
 
+  jobs/trackers:
+    dependencies:
+      mmdb-lib:
+        specifier: 3.0.5
+        version: 3.0.5
+
   web: {}
+
+packages:
+
+  mmdb-lib@3.0.5:
+    resolution: {integrity: sha512-fBhq5SQHKXwL4dPwF4/Xesw6Ai5nsPlft7RWQwBOm5fhfrQs0r1dR7FbLCaaKH9pkub2s4BKrHAeZUjq+KrX7g==}
+    engines: {node: '>=10', npm: '>=6'}
+
+snapshots:
+
+  mmdb-lib@3.0.5: {}
