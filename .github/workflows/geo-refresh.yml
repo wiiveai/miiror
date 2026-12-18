@@ -1,0 +1,100 @@
+name: geo-refresh
+
+# Downloads the month's DB-IP Lite databases and the Tor, relay and datacenter lists, checks them, and
+# uploads the folder edge/geo reads to datasets/geo/ in the private bucket. Nothing here runs per visit
+# or sees a visitor. DB-IP publishes monthly. The Tor list changes daily and the edge stops trusting a
+# copy after 8 days, so this runs every week.
+on:
+  schedule:
+    - cron: '17 5 * * 3'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geo-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # Only GitHub's own actions, each pinned to a commit. jobs/geo-refresh/test/refresh.test.mjs fails on anything else.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      # pnpm comes from corepack, which ships with Node and checks the hash in package.json's packageManager.
+      - run: corepack enable pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @miiror/jobs-geo-refresh test
+      - name: Download and check
+        run: node jobs/geo-refresh/refresh.mjs
+      - name: Print the credit line and the hashes
+        run: cat data/geo/_meta.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: geo
+          path: data/geo
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 45
+
+  upload:
+    needs: refresh
+    # Skipped until infra is applied and the repository variables are set. Then the folder stays an artifact.
+    if: vars.GCP_DATASETS_WORKLOAD_IDENTITY_PROVIDER != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Only this job can ask for a Google token, and it runs no code from the repo or its packages:
+    # the runner's own gcloud, jq and sha256sum. The token can write datasets/geo/ and nothing else.
+    permissions:
+      id-token: write
+    env:
+      BUCKET: ${{ vars.GCP_BUCKET }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: geo
+          path: geo
+
+      # The edge refuses a file that doesn't match its hash in _meta.json. Check here first, so a
+      # broken artifact never reaches the bucket.
+      - name: Check every file against _meta.json
+        working-directory: geo
+        run: |
+          jq -e '.generated and (.databases | length == 2) and (.lists | length >= 1)' _meta.json >/dev/null
+          jq -r '(.databases + .lists) | to_entries[] | "\(.value.sha256)  \(.key)"' _meta.json | sha256sum --check --strict --quiet -
+
+      # Workload Identity Federation with the runner's own gcloud, as in deploy.yml. No key.
+      - name: Authenticate to Google Cloud
+        env:
+          PROVIDER: ${{ vars.GCP_DATASETS_WORKLOAD_IDENTITY_PROVIDER }}
+          SERVICE_ACCOUNT: ${{ vars.GCP_DATASETS_SERVICE_ACCOUNT }}
+          PROJECT: ${{ vars.GCP_PROJECT_ID }}
+        run: |
+          umask 077
+          gcloud iam workload-identity-pools create-cred-config "$PROVIDER" \
+            --service-account "$SERVICE_ACCOUNT" \
+            --credential-source-url "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https://iam.googleapis.com/${PROVIDER}" \
+            --credential-source-headers "Authorization=Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            --credential-source-type json \
+            --credential-source-field-name value \
+            --output-file "$RUNNER_TEMP/gcp-credentials.json"
+          gcloud auth login --cred-file "$RUNNER_TEMP/gcp-credentials.json" --quiet
+          gcloud config set project "$PROJECT"
+
+      # miiror-deploy copies datasets/ to /opt/miiror/datasets on the VM, and the edge reads
+      # GEO_DIR=/opt/miiror/datasets/geo. _meta.json goes last: until it lands, a deploy that copies
+      # a half-uploaded folder gets files that don't match the old hashes, and the edge leaves them out.
+      - name: Upload to datasets/geo/
+        working-directory: geo
+        run: |
+          for f in dbip-city-lite.mmdb dbip-asn-lite.mmdb tor.txt proxy.txt datacenter.txt _meta.json; do
+            test -s "$f"
+            gcloud storage cp "$f" "gs://$BUCKET/datasets/geo/$f"
+          done
