@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { expectAllData, load, painted, tour, watchErrors } from './lib';
+import { expectAllData, load, painted, settled, tour, watchErrors } from './lib';
 
 // WII-6824: with no WebGL, a lost context or a shader that won't build, the page is readable and every section shows its data.
 
@@ -64,9 +64,8 @@ test('the still layer holds still, and redraws when the section changes', async 
   await page.addInitScript(BROKEN[0][1], 0);
   await load(page);
   await expectStill(page);
-  await page.waitForTimeout(700);
   const clip = { x: 760, y: 120, width: 600, height: 660 };
-  const a = await page.screenshot({ clip });
+  const a = await settled(page, clip);
   await page.mouse.move(1000, 400); await page.mouse.move(1100, 500);
   await page.waitForTimeout(400);
   expect((await page.screenshot({ clip })).equals(a), 'nothing moves on its own or with the pointer').toBe(true);
@@ -121,18 +120,13 @@ test.describe('with no 2D canvas either', () => {
 
 test.describe('prefers-reduced-motion', () => {
   const clip = { x: 760, y: 120, width: 600, height: 660 };
-  /** Two shots of the stage, with the pointer moved across it in between. */
-  async function twoShots(page: Page) {
+
+  test('without it the particles never stop moving, so the next test measures something', async ({ page }) => {
     await load(page);
     await page.waitForTimeout(1500);
     const a = await page.screenshot({ clip });
-    await page.mouse.move(900, 300); await page.mouse.move(1200, 600, { steps: 5 });
-    await page.waitForTimeout(500);
-    return a.equals(await page.screenshot({ clip }));
-  }
-
-  test('without it the particles move, so the next test measures something', async ({ page }) => {
-    expect(await twoShots(page)).toBe(false);
+    await page.waitForTimeout(400);
+    expect(a.equals(await page.screenshot({ clip }))).toBe(false);
   });
 
   test.describe('reduce', () => {
@@ -140,7 +134,13 @@ test.describe('prefers-reduced-motion', () => {
 
     test('the particles hold still on WebGL, pointer or no pointer', async ({ page }) => {
       const errors = watchErrors(page);
-      expect(await twoShots(page)).toBe(true);
+      await load(page);
+      const a = await settled(page, clip);
+      await page.mouse.move(900, 300); await page.mouse.move(1200, 600, { steps: 5 });
+      await page.waitForTimeout(500);
+      expect((await page.screenshot({ clip })).equals(a), 'the figure does not turn to follow the pointer').toBe(true);
+      await page.waitForTimeout(500);
+      expect((await page.screenshot({ clip })).equals(a), 'nothing drifts or twinkles').toBe(true);
       await expect(page.locator('#gl')).toBeVisible();
       await tour(page);
       await expectAllData(page);

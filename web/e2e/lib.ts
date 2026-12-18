@@ -62,3 +62,15 @@ export async function expectAllData(page: Page): Promise<void> {
   await expect(page.locator('#ringLabel')).toHaveText(/km/);
   await expect.poll(() => page.locator('#ring').evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(40);
 }
+
+/** Waits until two shots of the same area, 300 ms apart, are the same, and returns the shot. Fails if the area never settles. */
+export async function settled(page: Page, clip: { x: number; y: number; width: number; height: number }): Promise<Buffer> {
+  let last = await page.screenshot({ clip });
+  await expect.poll(async () => {
+    await page.waitForTimeout(300);
+    const next = await page.screenshot({ clip }), same = next.equals(last);
+    last = next;
+    return same;
+  }, { timeout: 12_000, intervals: [0] }).toBe(true);
+  return last;
+}
