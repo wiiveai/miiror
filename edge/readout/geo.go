@@ -29,7 +29,7 @@ type Network struct {
 	RDNS  string   `json:"rdns,omitempty"`
 }
 
-// Anonymizer: tor is true or false whenever the exit list is loaded. The
+// Anonymizer: tor is true or false whenever a fresh exit list is loaded. The
 // other three are sent only when true, because "not on a list" is not "not
 // a VPN".
 type Anonymizer struct {
@@ -51,6 +51,8 @@ func (h Handler) lookup(r *http.Request, out *Readout) {
 		return
 	}
 	res := h.Geo.Lookup(r.Context(), addr)
+	// geo is sent whenever the place or the network came from the dataset,
+	// because geo.source is the credit its licence asks the page to print.
 	if res.Source != "" {
 		g := &Geo{City: res.City, Region: res.Region, Country: res.Country, RadiusKm: res.RadiusKm, Source: res.Source, SourceURL: res.SourceURL}
 		if res.HasPosition {
@@ -58,7 +60,14 @@ func (h Handler) lookup(r *http.Request, out *Readout) {
 		}
 		out.Geo = g
 	}
-	if n := (Network{ASN: res.ASN, Owner: res.Owner, Kind: res.Kind, RDNS: res.RDNS}); n != (Network{}) {
+	n := Network{ASN: res.ASN, Kind: res.Kind, RDNS: res.RDNS}
+	// The owner's name is sent only when the page may print it: a company
+	// or a university ("You're on ___'s network"). For any other kind the
+	// name stays here. An owner of unknown kind can be a person's name.
+	if res.Kind == geo.KindCompany || res.Kind == geo.KindUniversity {
+		n.Owner = res.Owner
+	}
+	if n != (Network{}) {
 		out.Network = &n
 	}
 	if res.Tor != nil || res.VPN || res.Proxy || res.Datacenter {

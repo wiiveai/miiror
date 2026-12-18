@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
@@ -47,7 +50,7 @@ func fixtureDB(t *testing.T) *geo.DB {
 	if err := mmdbtest.WriteDir(dir); err != nil {
 		t.Fatal(err)
 	}
-	return geo.Open(dir, false)
+	return geo.OpenAt(dir, false, mmdbtest.FixtureNow)
 }
 
 func sameJSON(t *testing.T, what string, got any, want string) {
@@ -71,7 +74,7 @@ func TestGeoInReadout(t *testing.T) {
 	out, _ := serve(t, db, "198.51.100.70:40000")
 	sameJSON(t, "geo", out["geo"], `{"city":"Ashburn","region":"Virginia","country":"US","lat":39.0438,"lon":-77.4874,
 		"source":"IP Geolocation by DB-IP, December 2026","sourceUrl":"https://db-ip.com"}`)
-	sameJSON(t, "network", out["network"], `{"asn":64497,"owner":"Example Hosting LLC","kind":"hosting"}`)
+	sameJSON(t, "network", out["network"], `{"asn":64497,"kind":"hosting"}`)
 	sameJSON(t, "anonymizer", out["anonymizer"], `{"vpn":true,"tor":false,"datacenter":true}`)
 
 	out, _ = serve(t, db, "[2001:db8:1000::1]:40000")
@@ -86,12 +89,66 @@ func TestGeoInReadout(t *testing.T) {
 	sameJSON(t, "geo", out["geo"], `{"country":"JP","source":"IP Geolocation by DB-IP, December 2026","sourceUrl":"https://db-ip.com"}`)
 	sameJSON(t, "anonymizer", out["anonymizer"], `{"tor":true}`)
 
-	// An owner and no place: geo is left out whole.
+	// An owner and no place: geo carries the credit and nothing else,
+	// because the owner's name is the dataset's too.
 	out, _ = serve(t, db, "192.0.2.130:40000")
-	if _, ok := out["geo"]; ok {
-		t.Errorf("geo for an address the city database doesn't know: %v", out["geo"])
-	}
+	sameJSON(t, "geo", out["geo"], `{"source":"IP Geolocation by DB-IP, December 2026","sourceUrl":"https://db-ip.com"}`)
 	sameJSON(t, "network", out["network"], `{"asn":64499,"owner":"Example Motors, Inc.","kind":"company"}`)
+}
+
+// network.owner is the employer line. It is sent for a company or a
+// university and for no other kind: not a home provider, not a phone
+// network, not a hosting company, and not an owner the rules can't place,
+// whose name may be a person's.
+func TestOwnerOnlyForCompanyOrUniversity(t *testing.T) {
+	db := fixtureDB(t)
+	for remote, want := range map[string]string{
+		"203.0.113.9:40000":        `{"asn":64496,"kind":"isp"}`,
+		"198.51.100.200:40000":     `{"asn":64497,"kind":"hosting"}`,
+		"192.0.2.77:40000":         `{"asn":64498,"kind":"mobile"}`,
+		"[2001:db8:2000::7]:40000": `{"asn":64501,"kind":"unknown"}`,
+		"192.0.2.130:40000":        `{"asn":64499,"owner":"Example Motors, Inc.","kind":"company"}`,
+		"[2001:db8:1000::1]:40000": `{"asn":64500,"owner":"University of Example","kind":"university"}`,
+	} {
+		out, body := serve(t, db, remote)
+		sameJSON(t, "network for "+remote, out["network"], want)
+		kind := out["network"].(map[string]any)["kind"]
+		if kind != "company" && kind != "university" && strings.Contains(body, "Example") {
+			t.Errorf("%s: an owner's name is in the readout of a %s network: %s", remote, kind, body)
+		}
+		// The credit goes with any network answer.
+		if g, _ := out["geo"].(map[string]any); g == nil || g["source"] == nil || g["sourceUrl"] != "https://db-ip.com" {
+			t.Errorf("%s: network data with no credit line: %s", remote, body)
+		}
+	}
+}
+
+// The flags are sent when the data says yes, tor also when a fresh list
+// says no, and otherwise not at all. No flag is ever false by default.
+func TestFlagsLeftOutWhenTheDataCantSay(t *testing.T) {
+	dir := t.TempDir()
+	if err := mmdbtest.WriteDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	// On no list, lists fresh: only tor, which a fresh exit list can deny.
+	out, _ := serve(t, geo.OpenAt(dir, false, mmdbtest.FixtureNow), "203.0.113.9:40000")
+	sameJSON(t, "fresh lists", out["anonymizer"], `{"tor":false}`)
+	// The same visitor 20 days on: the exit list is too old to deny Tor.
+	later := func() time.Time { return mmdbtest.FixtureNow().Add(20 * 24 * time.Hour) }
+	out, body := serve(t, geo.OpenAt(dir, false, later), "203.0.113.9:40000")
+	if _, ok := out["anonymizer"]; ok {
+		t.Errorf("an old exit list still answered: %s", body)
+	}
+	out, _ = serve(t, geo.OpenAt(dir, false, later), "203.0.113.200:40000")
+	sameJSON(t, "old exit list, on the relay list", out["anonymizer"], `{"proxy":true}`)
+	// No lists at all.
+	for _, f := range []string{geo.TorFile, geo.VPNFile, geo.ProxyFile, geo.DatacenterFile} {
+		os.Remove(filepath.Join(dir, f))
+	}
+	out, body = serve(t, geo.OpenAt(dir, false, mmdbtest.FixtureNow), "203.0.113.200:40000")
+	if _, ok := out["anonymizer"]; ok {
+		t.Errorf("no lists, and a flag was sent: %s", body)
+	}
 }
 
 // A missing signal is hidden: with no files, or an address no file knows,

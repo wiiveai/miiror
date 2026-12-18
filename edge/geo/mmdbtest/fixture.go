@@ -1,6 +1,9 @@
 package mmdbtest
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"time"
@@ -59,8 +62,16 @@ var Lists = map[string]string{
 	"datacenter.txt": "198.51.100.0/25\n2001:db8:2000::/40\n",
 }
 
+// FixtureDay is the day the fixture's _meta.json says the refresh job ran,
+// and FixtureNow is a clock a little later that day. Tests open the fixture
+// with that clock, so they don't start failing when the fixture grows old.
+const FixtureDay = "2026-12-18"
+
+func FixtureNow() time.Time { return time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC) }
+
 // WriteDir fills dir the way jobs/geo-refresh does: 2 databases and 4
-// lists, under the names edge/geo opens.
+// lists, under the names edge/geo opens, and the _meta.json that carries
+// the day and every file's SHA-256.
 func WriteDir(dir string) error {
 	files := map[string][]byte{
 		"dbip-city-lite.mmdb": City().Bytes(),
@@ -74,5 +85,37 @@ func WriteDir(dir string) error {
 			return err
 		}
 	}
-	return nil
+	return WriteMeta(dir, FixtureDay)
+}
+
+// WriteMeta writes _meta.json for the files that are in dir now, as if the
+// refresh job had run on day.
+func WriteMeta(dir, day string) error {
+	type sum struct {
+		SHA256 string `json:"sha256"`
+	}
+	m := struct {
+		Generated string         `json:"generated"`
+		Databases map[string]sum `json:"databases"`
+		Lists     map[string]sum `json:"lists"`
+	}{day, map[string]sum{}, map[string]sum{}}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			return err
+		}
+		h := sha256.Sum256(b)
+		switch filepath.Ext(e.Name()) {
+		case ".mmdb":
+			m.Databases[e.Name()] = sum{hex.EncodeToString(h[:])}
+		case ".txt":
+			m.Lists[e.Name()] = sum{hex.EncodeToString(h[:])}
+		}
+	}
+	b, _ := json.Marshal(m)
+	return os.WriteFile(filepath.Join(dir, "_meta.json"), b, 0o644)
 }

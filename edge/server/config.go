@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/wiiveai/miiror/edge/counts"
+	"github.com/wiiveai/miiror/edge/geo"
 	"github.com/wiiveai/miiror/edge/tcpfp"
 )
 
@@ -26,6 +27,10 @@ type Config struct {
 	LogTTLHours  int    // LOG_TTL_HOURS
 	GeoDir       string // location, ASN and anonymizer files, GEO_DIR. Empty: no lookups
 	ReverseDNS   bool   // REVERSE_DNS=on asks for the visitor address's PTR name
+	// Geo is not read from the environment: Run opens GeoDir into it. Nil
+	// leaves geo, network and anonymizer out, and the trace and the DNS
+	// provider line without owner and city.
+	Geo *geo.DB
 
 	// Certificates come from ACME for these hosts...
 	ACMEHosts        []string // ACME_HOSTS, comma separated

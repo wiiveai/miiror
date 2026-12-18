@@ -8,12 +8,15 @@
 // one thing that leaves the machine is the reverse DNS question, and only
 // when that is switched on: see rdns.go.
 //
-// A file that is missing or broken is skipped and its fields are left out.
-// The edge still starts.
+// A file that is missing, broken, too old or not the one the refresh job
+// wrote is skipped and its fields are left out. The edge still starts.
 package geo
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/netip"
@@ -53,8 +56,9 @@ type Result struct {
 	Kind  Kind   // empty when the ASN database has no row for the address
 	RDNS  string // the address's reverse DNS name, when it answered in time
 
-	// Tor is nil when no exit list is loaded. The Tor Project lists every
-	// exit, so false means "not Tor".
+	// Tor is nil when no exit list is loaded or the list is more than
+	// MaxTorAge old. The Tor Project lists every exit, so with a fresh list
+	// false means "not Tor".
 	Tor *bool
 	// The other three are true when the address is on a loaded list. False
 	// means "not on a list", never "not a VPN": most VPNs publish nothing.
@@ -63,67 +67,153 @@ type Result struct {
 	Datacenter bool
 }
 
+// How old a file may be before it is treated as missing. Each lookup checks
+// it, so an edge that stays up for months stops answering from old files.
+const (
+	// The databases carry their own build time. DB-IP publishes monthly, so
+	// this allows for 2 refreshes that didn't happen.
+	MaxDatabaseAge = 100 * 24 * time.Hour
+	// The relay and datacenter ranges, from the day the refresh job ran.
+	MaxListAge = 45 * 24 * time.Hour
+	// Tor exits change every day. A list older than this can't say "not
+	// Tor", and an address on it may no longer be an exit.
+	MaxTorAge = 8 * 24 * time.Hour
+)
+
+// MetaFile is written by jobs/geo-refresh next to the data: the day it ran
+// and the SHA-256 of every file. A file that doesn't match its hash is not
+// loaded. With no meta file nothing is loaded, because nothing says how old
+// the lists are or whether a copy was cut short.
+const MetaFile = "_meta.json"
+
+type fileMeta struct {
+	SHA256 string `json:"sha256"`
+}
+
+type meta struct {
+	Generated string              `json:"generated"` // 2026-12-18
+	Databases map[string]fileMeta `json:"databases"`
+	Lists     map[string]fileMeta `json:"lists"`
+}
+
 // DB holds the loaded files. A nil *DB is valid and knows nothing.
 type DB struct {
-	city, asn         *maxminddb.Reader
-	source, sourceURL string
-	tor, vpn, proxy   *ranges
-	datacenter        *ranges
-	rdns              lookupAddrFunc // nil: reverse DNS is off
-	rdnsTimeout       time.Duration
+	city, asn               *maxminddb.Reader
+	cityBuilt, asnBuilt     time.Time
+	source, sourceURL       string // the city database's credit
+	asnSource, asnSourceURL string // the ASN database's credit
+	tor, vpn, proxy         *ranges
+	datacenter              *ranges
+	listsFrom               time.Time      // the day the refresh job fetched the lists
+	rdns                    lookupAddrFunc // nil: reverse DNS is off
+	rdnsTimeout             time.Duration
+	now                     func() time.Time
 }
 
 // Open loads whatever dir holds. dir may be empty: then nothing is loaded.
 // reverseDNS turns the PTR lookup on. Problems are logged by file name and
 // are never fatal.
 func Open(dir string, reverseDNS bool) *DB {
-	db := &DB{rdnsTimeout: RDNSTimeout}
+	return OpenAt(dir, reverseDNS, time.Now)
+}
+
+// OpenAt is Open with the clock the age checks read. Tests pass a fixed one.
+func OpenAt(dir string, reverseDNS bool, now func() time.Time) *DB {
+	db := &DB{rdnsTimeout: RDNSTimeout, now: now}
 	if reverseDNS {
 		db.rdns = systemLookupAddr
 	}
 	if dir == "" {
 		return db
 	}
-	var err error
-	if db.city, err = openMMDB(filepath.Join(dir, CityFile)); err != nil {
+	m, err := readMeta(filepath.Join(dir, MetaFile))
+	if err != nil {
+		log.Printf("geo: nothing loaded from %s: %v", dir, err)
+		return db
+	}
+	db.listsFrom, _ = time.Parse("2006-01-02", m.Generated)
+
+	if db.city, err = openMMDB(dir, CityFile, m.Databases); err != nil {
 		log.Printf("geo: no city lookup: %v", err)
 	} else if db.source, db.sourceURL, err = credit(db.city.Metadata); err != nil {
 		// No credit line, no data: the licence needs one on the page.
 		log.Printf("geo: no city lookup: %s: %v", CityFile, err)
 		db.city = nil
+	} else {
+		db.cityBuilt = db.city.Metadata.BuildTime()
 	}
-	if db.asn, err = openMMDB(filepath.Join(dir, ASNFile)); err != nil {
+	if db.asn, err = openMMDB(dir, ASNFile, m.Databases); err != nil {
 		log.Printf("geo: no network owner lookup: %v", err)
-	} else if _, _, err = credit(db.asn.Metadata); err != nil {
+	} else if db.asnSource, db.asnSourceURL, err = credit(db.asn.Metadata); err != nil {
 		log.Printf("geo: no network owner lookup: %s: %v", ASNFile, err)
 		db.asn = nil
+	} else {
+		db.asnBuilt = db.asn.Metadata.BuildTime()
 	}
 	for _, l := range []struct {
 		set  **ranges
 		file string
 	}{{&db.tor, TorFile}, {&db.vpn, VPNFile}, {&db.proxy, ProxyFile}, {&db.datacenter, DatacenterFile}} {
-		if *l.set, err = loadRanges(filepath.Join(dir, l.file)); err != nil {
+		b, err := readChecked(dir, l.file, m.Lists)
+		if err == nil {
+			*l.set, err = parseRanges(l.file, b)
+		}
+		if err != nil {
 			log.Printf("geo: no %s list: %v", strings.TrimSuffix(l.file, ".txt"), err)
 		}
 	}
-	log.Printf("geo: loaded from %s: city=%t asn=%t tor=%d vpn=%d proxy=%d datacenter=%d ranges, reverse DNS %t",
-		dir, db.city != nil, db.asn != nil, db.tor.len(), db.vpn.len(), db.proxy.len(), db.datacenter.len(), reverseDNS)
+	log.Printf("geo: loaded from %s, fetched %s: city=%t asn=%t tor=%d vpn=%d proxy=%d datacenter=%d ranges, reverse DNS %t",
+		dir, m.Generated, db.city != nil, db.asn != nil, db.tor.len(), db.vpn.len(), db.proxy.len(), db.datacenter.len(), reverseDNS)
 	return db
+}
+
+func readMeta(path string) (meta, error) {
+	var m meta
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return m, err
+	}
+	if err := json.Unmarshal(b, &m); err != nil {
+		return m, fmt.Errorf("%s: %w", MetaFile, err)
+	}
+	if _, err := time.Parse("2006-01-02", m.Generated); err != nil {
+		return m, fmt.Errorf("%s: no day in \"generated\"", MetaFile)
+	}
+	return m, nil
+}
+
+// readChecked reads one file and holds it to the hash the refresh job wrote
+// down. A copy that was cut short, or a file that was swapped, is refused.
+func readChecked(dir, name string, want map[string]fileMeta) ([]byte, error) {
+	b, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(b)
+	if w := want[name].SHA256; w == "" || !strings.EqualFold(w, hex.EncodeToString(sum[:])) {
+		return nil, fmt.Errorf("%s does not match its SHA-256 in %s", name, MetaFile)
+	}
+	return b, nil
 }
 
 // The databases are read into memory whole rather than mapped. A deploy
 // replaces the files while the edge that is live still uses them, and a
 // mapped file that shrinks takes the process down with it.
-func openMMDB(path string) (*maxminddb.Reader, error) {
-	b, err := os.ReadFile(path)
+func openMMDB(dir, name string, want map[string]fileMeta) (*maxminddb.Reader, error) {
+	b, err := readChecked(dir, name, want)
 	if err != nil {
 		return nil, err
 	}
 	r, err := maxminddb.OpenBytes(b)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
+		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	return r, nil
+}
+
+// fresh is true while a file from day t is no older than max.
+func (db *DB) fresh(t time.Time, max time.Duration) bool {
+	return !t.IsZero() && db.now().Sub(t) <= max
 }
 
 // credit is the attribution a database's licence asks for. A database this
@@ -135,13 +225,11 @@ func credit(m maxminddb.Metadata) (line, url string, err error) {
 		// CC BY 4.0. DB-IP asks for this text, linked to db-ip.com, on any
 		// page that shows results from the database.
 		return "IP Geolocation by DB-IP, " + month, "https://db-ip.com", nil
-	case strings.HasPrefix(m.DatabaseType, "GeoLite2-"):
-		return "This product includes GeoLite2 data created by MaxMind, " + month, "https://www.maxmind.com", nil
 	}
 	return "", "", fmt.Errorf("database type %q has no known credit line", m.DatabaseType)
 }
 
-// The records as DB-IP Lite and GeoLite2 both lay them out.
+// The records as DB-IP Lite lays them out (the same layout GeoLite2 uses).
 type cityRecord struct {
 	City struct {
 		Names map[string]string `maxminddb:"names"`
@@ -169,15 +257,33 @@ type asnRecord struct {
 // reverse DNS question, which gets RDNSTimeout and is then dropped: Lookup
 // never takes longer than that.
 func (db *DB) Lookup(ctx context.Context, addr netip.Addr) Result {
-	var res Result
+	addr = addr.Unmap().WithZone("")
+	if db == nil || !addr.IsValid() {
+		return Result{}
+	}
+	// Ask first, so the answer has the whole of the local work to arrive in.
+	name := db.reverse(ctx, addr)
+	res := db.local(addr)
+	res.RDNS = <-name
+	return res
+}
+
+// local is the part of Lookup that never leaves this machine. The trace and
+// the DNS provider line use it for addresses that are not the visitor's, so
+// it must not ask anyone anything: no reverse DNS, no socket.
+func (db *DB) local(addr netip.Addr) (res Result) {
 	addr = addr.Unmap().WithZone("")
 	if db == nil || !addr.IsValid() {
 		return res
 	}
-	// Ask first, so the answer has the whole of the local work to arrive in.
-	name := db.reverse(ctx, addr)
-
-	if db.city != nil {
+	// A damaged database is caught by its hash at start. If one gets past
+	// that and the reader trips over it, the answer is nothing, not a crash.
+	defer func() {
+		if recover() != nil {
+			res = Result{}
+		}
+	}()
+	if db.city != nil && db.fresh(db.cityBuilt, MaxDatabaseAge) {
 		var rec cityRecord
 		if r := db.city.Lookup(addr); r.Found() && r.Decode(&rec) == nil {
 			res.City = clean(rec.City.Names["en"])
@@ -196,25 +302,64 @@ func (db *DB) Lookup(ctx context.Context, addr netip.Addr) Result {
 			}
 		}
 	}
-	if db.asn != nil {
+	if db.asn != nil && db.fresh(db.asnBuilt, MaxDatabaseAge) {
 		var rec asnRecord
 		if r := db.asn.Lookup(addr); r.Found() && r.Decode(&rec) == nil && rec.Number != 0 {
 			res.ASN = rec.Number
 			res.Owner = clean(rec.Org)
 			res.Kind = kindOf(rec.Number, res.Owner)
+			// The owner and its number are DB-IP's data too. They carry the
+			// credit even when the city database had nothing.
+			if res.Source == "" {
+				res.Source, res.SourceURL = db.asnSource, db.asnSourceURL
+			}
 		}
 	}
-	if db.tor != nil {
+	if db.tor != nil && db.fresh(db.listsFrom, MaxTorAge) {
 		t := db.tor.contains(addr)
 		res.Tor = &t
 	}
-	res.VPN = db.vpn.contains(addr)
-	res.Proxy = db.proxy.contains(addr)
-	res.Datacenter = db.datacenter.contains(addr) || res.Kind == KindHosting
-
-	res.RDNS = <-name
+	if db.fresh(db.listsFrom, MaxListAge) {
+		res.VPN = db.vpn.contains(addr)
+		res.Proxy = db.proxy.contains(addr)
+		res.Datacenter = db.datacenter.contains(addr)
+	}
+	// A hosting network from the hand-checked table counts as a datacenter.
+	// One that only has a hosting word in its name does not: that kind is a
+	// guess, and this flag is sent as a fact.
+	if res.ASN != 0 && knownKinds[res.ASN] == KindHosting {
+		res.Datacenter = true
+	}
 	return res
 }
+
+// Locate names the network that owns addr and the city it is in, from the
+// files on this machine and nothing else. It is what the trace calls for
+// each hop. The owner is left out when its kind is unknown: a name the
+// rules can't place may be a person's.
+func (db *DB) Locate(addr netip.Addr) (owner, city string) {
+	res := db.local(addr)
+	if res.Kind != "" && res.Kind != KindUnknown {
+		owner = res.Owner
+	}
+	return owner, res.City
+}
+
+// ASN names the network addr is announced from, for the DNS provider line.
+// Like Locate it reads memory only and hides an owner of unknown kind.
+func (db *DB) ASN(addr netip.Addr) (asn uint32, owner string, ok bool) {
+	res := db.local(addr)
+	if res.ASN == 0 || res.ASN > 1<<32-1 {
+		return 0, "", false
+	}
+	if res.Kind != KindUnknown {
+		owner = res.Owner
+	}
+	return uint32(res.ASN), owner, true
+}
+
+// HasASN is true when the ASN database is loaded.
+func (db *DB) HasASN() bool { return db != nil && db.asn != nil }
 
 // clean keeps a database string printable and short. The page escapes what
 // it shows. This is the second lock on the same door.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -21,7 +22,7 @@ func fixture(t *testing.T) *DB {
 	if err := mmdbtest.WriteDir(dir); err != nil {
 		t.Fatal(err)
 	}
-	db := Open(dir, false)
+	db := OpenAt(dir, false, mmdbtest.FixtureNow)
 	if db.city == nil || db.asn == nil || db.tor == nil || db.vpn == nil || db.proxy == nil || db.datacenter == nil {
 		t.Fatalf("the fixture did not load whole: %+v", db)
 	}
@@ -49,15 +50,15 @@ func TestLookup(t *testing.T) {
 		{"198.51.100.70", Result{City: "Ashburn", Region: "Virginia", Country: "US", CountryName: "United States",
 			Lat: 39.0438, Lon: -77.4874, HasPosition: true, Source: credit2026, SourceURL: "https://db-ip.com",
 			ASN: 64497, Owner: "Example Hosting LLC", Kind: KindHosting, Tor: &no, VPN: true, Datacenter: true}},
-		// On no list, but the owner is a hosting company, and that is enough for "datacenter".
+		// On no list. A hosting word in the owner's name is a guess, and is not enough for "datacenter".
 		{"198.51.100.200", Result{City: "Ashburn", Region: "Virginia", Country: "US", CountryName: "United States",
 			Lat: 39.0438, Lon: -77.4874, HasPosition: true, Source: credit2026, SourceURL: "https://db-ip.com",
-			ASN: 64497, Owner: "Example Hosting LLC", Kind: KindHosting, Tor: &no, Datacenter: true}},
+			ASN: 64497, Owner: "Example Hosting LLC", Kind: KindHosting, Tor: &no}},
 		// A Tor exit in a row that knows the country and nothing closer: no city, no position.
 		{"192.0.2.77", Result{Country: "JP", CountryName: "Japan", Source: credit2026, SourceURL: "https://db-ip.com",
 			ASN: 64498, Owner: "Example Mobile S.A.", Kind: KindMobile, Tor: &yes}},
-		// An owner but no place: no credit line either, there is nothing to credit.
-		{"192.0.2.130", Result{ASN: 64499, Owner: "Example Motors, Inc.", Kind: KindCompany, Tor: &no}},
+		// An owner but no place: the owner is DB-IP's data too, so the credit line is still there.
+		{"192.0.2.130", Result{Source: credit2026, SourceURL: "https://db-ip.com", ASN: 64499, Owner: "Example Motors, Inc.", Kind: KindCompany, Tor: &no}},
 		{"2001:db8:1000::1", Result{City: "Lisbon", Region: "Lisbon", Country: "PT", CountryName: "Portugal",
 			Lat: 38.7223, Lon: -9.1393, HasPosition: true, Source: credit2026, SourceURL: "https://db-ip.com",
 			ASN: 64500, Owner: "University of Example", Kind: KindUniversity, Tor: &no}},
@@ -65,9 +66,9 @@ func TestLookup(t *testing.T) {
 			Lat: 38.7223, Lon: -9.1393, HasPosition: true, Source: credit2026, SourceURL: "https://db-ip.com",
 			ASN: 64500, Owner: "University of Example", Kind: KindUniversity, Tor: &no, VPN: true}},
 		// A name that says nothing is "unknown", and the datacenter list still applies.
-		{"2001:db8:2000::7", Result{ASN: 64501, Owner: "Example", Kind: KindUnknown, Tor: &no, Datacenter: true}},
+		{"2001:db8:2000::7", Result{Source: credit2026, SourceURL: "https://db-ip.com", ASN: 64501, Owner: "Example", Kind: KindUnknown, Tor: &no, Datacenter: true}},
 		// IPv4 that arrived on an IPv6 socket is still IPv4.
-		{"::ffff:192.0.2.130", Result{ASN: 64499, Owner: "Example Motors, Inc.", Kind: KindCompany, Tor: &no}},
+		{"::ffff:192.0.2.130", Result{Source: credit2026, SourceURL: "https://db-ip.com", ASN: 64499, Owner: "Example Motors, Inc.", Kind: KindCompany, Tor: &no}},
 		// In neither database.
 		{"2001:db8:f000::1", Result{Tor: &no}},
 	} {
@@ -116,10 +117,206 @@ func TestOpenNeverFails(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, CityFile), []byte("not a database"), 0o644)
 	os.WriteFile(filepath.Join(dir, TorFile), []byte("192.0.2.1\nnot an address\n"), 0o644)
 	os.Remove(filepath.Join(dir, VPNFile))
-	got := Open(dir, false).Lookup(context.Background(), netip.MustParseAddr("198.51.100.70"))
-	want := Result{ASN: 64497, Owner: "Example Hosting LLC", Kind: KindHosting, Datacenter: true}
+	// The hashes are right, so this is the parsers refusing the files.
+	if err := mmdbtest.WriteMeta(dir, mmdbtest.FixtureDay); err != nil {
+		t.Fatal(err)
+	}
+	got := OpenAt(dir, false, mmdbtest.FixtureNow).Lookup(context.Background(), netip.MustParseAddr("198.51.100.70"))
+	want := Result{Source: credit2026, SourceURL: "https://db-ip.com", ASN: 64497, Owner: "Example Hosting LLC", Kind: KindHosting, Datacenter: true}
 	if !same(got, want) {
 		t.Errorf("broken city, broken tor list, no vpn list\n got  %s\n want %s", show(got), show(want))
+	}
+}
+
+// A file that is not the one the refresh job wrote down is not loaded: a
+// copy cut short, a database with bytes flipped in the middle, a list
+// somebody edited. Without _meta.json nothing is loaded at all.
+func TestHashChecked(t *testing.T) {
+	addr := netip.MustParseAddr("198.51.100.70")
+	dir := t.TempDir()
+	if err := mmdbtest.WriteDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	city, _ := os.ReadFile(filepath.Join(dir, CityFile))
+	flipped := append([]byte(nil), city...)
+	for i := len(flipped) / 3; i < len(flipped)/3+16; i++ {
+		flipped[i] ^= 0xff
+	}
+	os.WriteFile(filepath.Join(dir, CityFile), flipped, 0o644)
+	asn, _ := os.ReadFile(filepath.Join(dir, ASNFile))
+	os.WriteFile(filepath.Join(dir, ASNFile), asn[:len(asn)-40], 0o644)
+	os.WriteFile(filepath.Join(dir, TorFile), []byte("198.51.100.70\n"), 0o644)
+	db := OpenAt(dir, false, mmdbtest.FixtureNow)
+	if db.city != nil || db.asn != nil || db.tor != nil {
+		t.Fatalf("a file that does not match its hash was loaded: city=%t asn=%t tor=%t", db.city != nil, db.asn != nil, db.tor != nil)
+	}
+	// The files that do match still answer.
+	if got, want := db.Lookup(context.Background(), addr), (Result{VPN: true, Datacenter: true}); !same(got, want) {
+		t.Errorf("got %s, want %s", show(got), show(want))
+	}
+
+	// A damaged database that does carry a matching hash must not take the
+	// edge down either: the lookup answers, with or without the row.
+	if err := mmdbtest.WriteMeta(dir, mmdbtest.FixtureDay); err != nil {
+		t.Fatal(err)
+	}
+	db = OpenAt(dir, false, mmdbtest.FixtureNow)
+	for _, a := range []string{"203.0.113.9", "198.51.100.70", "192.0.2.77", "2001:db8:1000::1", "2001:db8:f000::1"} {
+		db.Lookup(context.Background(), netip.MustParseAddr(a))
+		db.Locate(netip.MustParseAddr(a))
+		db.ASN(netip.MustParseAddr(a))
+	}
+
+	os.Remove(filepath.Join(dir, MetaFile))
+	if got := OpenAt(dir, false, mmdbtest.FixtureNow).Lookup(context.Background(), addr); !same(got, Result{}) {
+		t.Errorf("no _meta.json, and still: %s", show(got))
+	}
+	os.WriteFile(filepath.Join(dir, MetaFile), []byte(`{"generated":"soon"}`), 0o644)
+	if got := OpenAt(dir, false, mmdbtest.FixtureNow).Lookup(context.Background(), addr); !same(got, Result{}) {
+		t.Errorf("a _meta.json with no day, and still: %s", show(got))
+	}
+}
+
+// Old files are treated as missing, and the check runs on every lookup, so
+// an edge that has been up for months stops answering from them. The flags
+// are left out. They are never turned into false.
+func TestStaleDataLeftOut(t *testing.T) {
+	dir := t.TempDir()
+	if err := mmdbtest.WriteDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	now := mmdbtest.FixtureNow()
+	db := OpenAt(dir, false, func() time.Time { return now })
+	exit, relay := netip.MustParseAddr("192.0.2.77"), netip.MustParseAddr("203.0.113.200")
+	built := time.Unix(int64(mmdbtest.FixtureEpoch), 0)
+	yes := true
+
+	if got := db.Lookup(context.Background(), exit); got.Tor == nil || !*got.Tor {
+		t.Fatalf("fresh: %s", show(got))
+	}
+	// 8 days and a bit after the lists were fetched: Tor can't be said either way.
+	now = mmdbtest.FixtureNow().Add(MaxTorAge + 10*time.Hour)
+	if got := db.Lookup(context.Background(), exit); got.Tor != nil || got.Country != "JP" {
+		t.Errorf("old exit list: %s", show(got))
+	}
+	if got := db.Lookup(context.Background(), relay); got.Tor != nil || !got.Proxy {
+		t.Errorf("old exit list, relay list still good: %s", show(got))
+	}
+	// Past 45 days the other lists go too.
+	now = mmdbtest.FixtureNow().Add(MaxListAge + 10*time.Hour)
+	if got := db.Lookup(context.Background(), relay); got.Tor != nil || got.Proxy || got.VPN || got.Datacenter || got.City != "Zurich" {
+		t.Errorf("old lists: %s", show(got))
+	}
+	// Past 100 days from the databases' own build time, nothing is left.
+	now = built.Add(MaxDatabaseAge + time.Hour)
+	for _, a := range []netip.Addr{exit, relay} {
+		if got := db.Lookup(context.Background(), a); !same(got, Result{}) {
+			t.Errorf("old databases: %s", show(got))
+		}
+		if owner, city := db.Locate(a); owner != "" || city != "" {
+			t.Errorf("old databases, Locate: %q %q", owner, city)
+		}
+		if _, _, ok := db.ASN(a); ok {
+			t.Errorf("old databases, ASN answered")
+		}
+	}
+	now = mmdbtest.FixtureNow()
+	if got := db.Lookup(context.Background(), exit); got.Tor == nil || *got.Tor != yes {
+		t.Errorf("the clock went back and the data did not come back: %s", show(got))
+	}
+}
+
+// What the trace and the DNS provider line get: owner and city from memory.
+// Reverse DNS is never asked, even when it is on, because these addresses
+// are routers and resolvers, not the visitor. An owner the rules can't
+// place is not named.
+func TestLocateAndASNAreLocal(t *testing.T) {
+	db := withRDNS(fixture(t), func(context.Context, string) ([]string, error) {
+		t.Error("a local lookup asked for reverse DNS")
+		return nil, nil
+	})
+	for addr, want := range map[string][2]string{
+		"203.0.113.9":      {"Example Broadband Ltd", "Zurich"},
+		"2001:db8:1000::1": {"University of Example", "Lisbon"},
+		"192.0.2.77":       {"Example Mobile S.A.", ""},
+		"2001:db8:2000::7": {"", ""}, // kind unknown: no name
+		"2001:db8:f000::1": {"", ""},
+	} {
+		if owner, city := db.Locate(netip.MustParseAddr(addr)); owner != want[0] || city != want[1] {
+			t.Errorf("Locate(%s) = %q, %q, want %q, %q", addr, owner, city, want[0], want[1])
+		}
+	}
+	if asn, owner, ok := db.ASN(netip.MustParseAddr("::ffff:203.0.113.9")); asn != 64496 || owner != "Example Broadband Ltd" || !ok {
+		t.Errorf("ASN = %d, %q, %t", asn, owner, ok)
+	}
+	if asn, owner, ok := db.ASN(netip.MustParseAddr("2001:db8:2000::7")); asn != 64501 || owner != "" || !ok {
+		t.Errorf("ASN of an owner of unknown kind = %d, %q, %t", asn, owner, ok)
+	}
+	if _, _, ok := db.ASN(netip.MustParseAddr("2001:db8:f000::1")); ok {
+		t.Error("ASN answered for an address the database doesn't hold")
+	}
+	var none *DB
+	if owner, city := none.Locate(netip.MustParseAddr("203.0.113.9")); owner != "" || city != "" || none.HasASN() {
+		t.Error("a nil DB answered")
+	}
+}
+
+// Every lookup is local. With reverse DNS off (the default, and what infra
+// sets) a lookup opens no socket: the resolver's dialer is swapped for one
+// that counts. With it on, the same dialer is reached, which shows the
+// count would catch a lookup that did go out.
+func TestNoOutboundRequest(t *testing.T) {
+	dials := 0
+	old := resolver.Dial
+	resolver.Dial = func(context.Context, string, string) (net.Conn, error) {
+		dials++
+		return nil, errors.New("no network in this test")
+	}
+	defer func() { resolver.Dial = old }()
+
+	dir := t.TempDir()
+	if err := mmdbtest.WriteDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	addr := netip.MustParseAddr("203.0.113.9")
+	off := OpenAt(dir, false, mmdbtest.FixtureNow)
+	if got := off.Lookup(context.Background(), addr); got.City != "Zurich" || got.RDNS != "" {
+		t.Fatalf("lookup with reverse DNS off: %s", show(got))
+	}
+	off.Locate(addr)
+	off.ASN(addr)
+	if dials != 0 {
+		t.Fatalf("a lookup with reverse DNS off opened %d connections", dials)
+	}
+	on := OpenAt(dir, true, mmdbtest.FixtureNow)
+	on.Locate(addr)
+	on.ASN(addr)
+	if dials != 0 {
+		t.Fatalf("Locate and ASN opened %d connections with reverse DNS on", dials)
+	}
+	on.Lookup(context.Background(), addr)
+	if dials == 0 {
+		t.Skip("this machine has no resolver configured, so the dialer was never reached")
+	}
+}
+
+// The only file in the package that may touch the network is rdns.go, and
+// nothing in it speaks HTTP or runs a program.
+func TestOnlyReverseDNSImportsNet(t *testing.T) {
+	files, _ := filepath.Glob("*.go")
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range []string{`"net"`, `"net/http"`, `"os/exec"`, `"syscall"`} {
+			if strings.Contains(string(b), "\t"+imp+"\n") && !(f == "rdns.go" && imp == `"net"`) {
+				t.Errorf("%s imports %s", f, imp)
+			}
+		}
 	}
 }
 
@@ -131,24 +328,29 @@ func TestUnknownDatabaseRefused(t *testing.T) {
 	d.Insert("203.0.113.0/24", map[string]any{"city": map[string]any{"names": map[string]any{"en": "Zurich"}}})
 	os.WriteFile(filepath.Join(dir, CityFile), d.Bytes(), 0o644)
 	os.WriteFile(filepath.Join(dir, ASNFile), d.Bytes(), 0o644)
-	db := Open(dir, false)
+	if err := mmdbtest.WriteMeta(dir, mmdbtest.FixtureDay); err != nil {
+		t.Fatal(err)
+	}
+	db := OpenAt(dir, false, mmdbtest.FixtureNow)
 	if db.city != nil || db.asn != nil {
 		t.Fatal("a database of an unknown type was loaded")
 	}
 }
 
-// A database that carries an accuracy radius, as GeoLite2 does, has it
-// passed on. One that carries none gets no radius: it is never made up.
+// A database that carries an accuracy radius has it passed on. One that carries none gets no radius: it is never made up.
 func TestAccuracyRadius(t *testing.T) {
 	dir := t.TempDir()
-	d := &mmdbtest.DB{Type: "GeoLite2-City", BuildEpoch: mmdbtest.FixtureEpoch}
+	d := &mmdbtest.DB{Type: "DBIP-City", BuildEpoch: mmdbtest.FixtureEpoch}
 	d.Insert("203.0.113.0/24", map[string]any{
 		"city":     map[string]any{"names": map[string]any{"en": "Zurich"}},
 		"location": map[string]any{"latitude": 47.3769, "longitude": 8.5417, "accuracy_radius": uint16(20)},
 	})
 	os.WriteFile(filepath.Join(dir, CityFile), d.Bytes(), 0o644)
-	got := Open(dir, false).Lookup(context.Background(), netip.MustParseAddr("203.0.113.9"))
-	if got.RadiusKm != 20 || !strings.HasPrefix(got.Source, "This product includes GeoLite2 data created by MaxMind") {
+	if err := mmdbtest.WriteMeta(dir, mmdbtest.FixtureDay); err != nil {
+		t.Fatal(err)
+	}
+	got := OpenAt(dir, false, mmdbtest.FixtureNow).Lookup(context.Background(), netip.MustParseAddr("203.0.113.9"))
+	if got.RadiusKm != 20 || got.Source != credit2026 {
 		t.Errorf("got %s", show(got))
 	}
 	if r := fixture(t).Lookup(context.Background(), netip.MustParseAddr("203.0.113.9")); r.RadiusKm != 0 {

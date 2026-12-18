@@ -2,10 +2,9 @@ package geo
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -22,17 +21,12 @@ type span struct{ first, last netip.Addr }
 // list today, Apple's relay ranges, is under 400,000 lines.
 const maxRanges = 2_000_000
 
-// loadRanges reads one address or CIDR block per line. Blank lines and
+// parseRanges reads one address or CIDR block per line. Blank lines and
 // lines that start with # are skipped. One bad line fails the whole file:
 // half a list would answer "not on it" for addresses that are.
-func loadRanges(path string) (*ranges, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
+func parseRanges(name string, b []byte) (*ranges, error) {
 	var spans []span
-	sc := bufio.NewScanner(f)
+	sc := bufio.NewScanner(bytes.NewReader(b))
 	for n := 1; sc.Scan(); n++ {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" || line[0] == '#' {
@@ -40,14 +34,14 @@ func loadRanges(path string) (*ranges, error) {
 		}
 		s, err := parseSpan(line)
 		if err != nil {
-			return nil, fmt.Errorf("%s line %d: not an address or a CIDR block", filepath.Base(path), n)
+			return nil, fmt.Errorf("%s line %d: not an address or a CIDR block", name, n)
 		}
 		if spans = append(spans, s); len(spans) > maxRanges {
-			return nil, fmt.Errorf("%s: more than %d lines", filepath.Base(path), maxRanges)
+			return nil, fmt.Errorf("%s: more than %d lines", name, maxRanges)
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
+		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	return newRanges(spans), nil
 }
