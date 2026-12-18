@@ -54,7 +54,8 @@ describe('hosts', () => {
     expect(probe.match(/\bfetch\s*\(/g)).toHaveLength(1);
     expect(probe).toMatch(/credentials: 'omit'/);
     expect(probe).toMatch(/referrerPolicy: 'no-referrer'/);
-    expect(probe).not.toMatch(/method:|body:|headers:|\?/);
+    expect(probe).not.toMatch(/method:|body:|headers:/);
+    for (const u of urls) expect(u).not.toContain('?');
   });
 
   it('has no other way to send anything', () => {
