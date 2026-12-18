@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"time"
 )
 
 // ErrUnsupported is returned by Start where the capture is not built:
@@ -19,7 +20,12 @@ var ErrUnsupported = errors.New("tcpfp: SYN capture needs Linux")
 type Sniffer struct {
 	t      *table
 	closer io.Closer
+	stop   chan struct{}
+	once   sync.Once
 }
+
+// sweepEvery is how often the timer drops SYNs that have waited synTTL.
+var sweepEvery = synTTL / 6
 
 // openCapture and handshakeRTT are the two things only Linux provides.
 // They are variables so tests can stand in for them.
@@ -47,6 +53,19 @@ func Start(addr net.Addr) (*Sniffer, error) {
 		return nil, err
 	}
 	s.closer = c
+	s.stop = make(chan struct{})
+	tick := time.NewTicker(sweepEvery)
+	go func() {
+		defer tick.Stop()
+		for {
+			select {
+			case <-s.stop:
+				return
+			case <-tick.C:
+				s.t.sweep()
+			}
+		}
+	}()
 	return s, nil
 }
 
@@ -55,6 +74,7 @@ func (s *Sniffer) Close() error {
 	if s == nil || s.closer == nil {
 		return nil
 	}
+	s.once.Do(func() { close(s.stop) })
 	return s.closer.Close()
 }
 
@@ -95,8 +115,8 @@ func (l *listener) Accept() (net.Conn, error) {
 	if !ok {
 		return c, nil
 	}
-	l.s.t.open(key, handshakeRTT(c))
-	return &conn{Conn: c, forget: func() { l.s.t.close(key) }}, nil
+	entry := l.s.t.open(key, handshakeRTT(c))
+	return &conn{Conn: c, forget: func() { l.s.t.close(key, entry) }}, nil
 }
 
 // conn forgets its entry when it closes.

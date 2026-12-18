@@ -20,6 +20,9 @@ const (
 	ethPIPv6 = 0x86dd
 )
 
+// snapLen is the most of one packet the capture reads.
+const snapLen = 256
+
 func htons(v uint16) uint16 { return v<<8 | v>>8 }
 
 // synFilter is the classic BPF program the kernel runs on every packet
@@ -27,7 +30,11 @@ func htons(v uint16) uint16 { return v<<8 | v>>8 }
 // and ACK clear, drop the rest. The socket is SOCK_DGRAM, so offsets
 // start at the IP header on every kind of interface.
 func synProgram(port uint16) []bpf.Instruction {
-	const keep, drop = 0xffff, 0
+	// keep is how many bytes of a matching packet the kernel copies: the
+	// longest IP and TCP headers are 60 bytes each, so 256 holds every
+	// SYN's headers, and a flood of SYNs padded with data costs no more
+	// socket buffer than a flood of bare ones.
+	const keep, drop = snapLen, 0
 	return []bpf.Instruction{
 		/* 0 */ bpf.LoadExtension{Num: bpf.ExtProto},
 		/* 1 */ bpf.JumpIf{Cond: bpf.JumpEqual, Val: ethPIP, SkipTrue: 1},
@@ -98,7 +105,7 @@ func capture(port uint16, fn func(pkt []byte)) (io.Closer, error) {
 		return nil, err
 	}
 	go func() {
-		buf := make([]byte, 256) // a SYN is 60 to 80 bytes
+		buf := make([]byte, snapLen) // a SYN is 60 to 80 bytes
 		for {
 			var n int
 			var from syscall.Sockaddr
@@ -110,8 +117,13 @@ func capture(port uint16, fn func(pkt []byte)) (io.Closer, error) {
 			if err != nil {
 				return // closed
 			}
-			if rerr != nil || n > len(buf) {
+			if rerr != nil {
 				continue
+			}
+			// A SYN that carries data (TCP Fast Open) is longer than the
+			// buffer. Its headers are all there: read those.
+			if n > len(buf) {
+				n = len(buf)
 			}
 			// Leave out what this machine sends: its own calls to port 443.
 			if ll, ok := from.(*syscall.SockaddrLinklayer); ok && ll.Pkttype == syscall.PACKET_OUTGOING {

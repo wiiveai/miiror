@@ -69,9 +69,10 @@ curl -k https://localhost:8443/api/readout
 
 ## `tcp`
 
-`tcpfp` opens one packet socket (AF_PACKET, Linux only) with a kernel filter that passes only SYNs sent to the port in `LISTEN_ADDR`. It has no setting of its own. Each SYN is held in memory, keyed by source address and port, for 30 seconds. When the connection is accepted the SYN moves to that connection and is dropped when the connection closes. Nothing from it is logged or written to disk.
+`tcpfp` opens one packet socket (AF_PACKET, Linux only) with a kernel filter that passes only SYNs sent to the port in `LISTEN_ADDR`. It has no setting of its own. The kernel copies at most 256 bytes of each, enough for the headers. Each SYN is held in memory, keyed by source address and port, for 30 seconds: a timer drops the ones whose connection never came, within 35 seconds. At most 65536 wait at once, and past that new ones are not kept, so a SYN flood costs visitors their `tcp.os` and `tcp.hops` and nothing else. When the connection is accepted the SYN moves to that connection and is dropped when the connection closes. Nothing from it is logged or written to disk.
 
 - `tcp.os` is the family whose signature the SYN fits, the way p0f matches: initial TTL, window, MSS and option order. The signatures are listed above `Classify` in `tcpfp/classify.go`. A SYN that fits none gets no `tcp.os`.
+- `Android` against `Linux` rests on one trait, the first window (65535 against a multiple of the MSS). A Linux machine with enlarged receive buffers can send 65535 too, so the page shows `tcp.os` as a guess.
 - Every current macOS and iOS release sends the same SYN, so the value for both is `macOS or iOS`. Only the old layouts p0f tells apart (iOS to 6, Mac OS X 10.x) get `iOS` or `macOS`.
 - `tcp.hops` is the initial TTL guess (the smallest of 64, 128, 255 that the observed TTL fits under) minus the observed TTL. More than 35 is not believed and is left out.
 - `tcp.rttMs` is the kernel's round-trip time (`TCP_INFO`) read at accept, when its one sample is the handshake: SYN-ACK out, ACK back.
@@ -82,6 +83,5 @@ The socket needs `CAP_NET_RAW`. Without it, or on anything but Linux, the edge l
 ## Test recordings
 
 `tcpfp/testdata` holds SYNs as hex, from the IP header on. `linux-loopback.hex` is a real capture. The others are built from the published signature for that system, not captured from a device. Replace each with a real capture when one is to hand.
-
 
 `ja4/testdata` holds ClientHellos as hex, each with a note on where it came from. `safari.hex` is the Safari hello as replayed by utls, not a capture from a Safari install. Replace it with a real capture when one is to hand.

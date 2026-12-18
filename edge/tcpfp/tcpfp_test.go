@@ -174,7 +174,7 @@ func TestTable(t *testing.T) {
 		t.Error("a SYN alone, with no accepted connection, was reported")
 	}
 	now = now.Add(29 * time.Second)
-	tb.open(key(a), 40*time.Millisecond)
+	la := tb.open(key(a), 40*time.Millisecond)
 	got := tb.lookup(key(a))
 	if got == nil || got.OS != Windows || got.Hops == nil || *got.Hops != 12 || got.RTTMs != 40 || got.DistanceKm != 2700 {
 		t.Errorf("a = %+v", got)
@@ -189,7 +189,7 @@ func TestTable(t *testing.T) {
 	if got := tb.lookup(key(a)); got == nil || got.OS != Windows {
 		t.Errorf("a after an hour = %+v", got)
 	}
-	tb.close(key(a))
+	tb.close(key(a), la)
 	if tb.lookup(key(a)) != nil {
 		t.Error("a outlived its connection")
 	}
@@ -328,3 +328,140 @@ func TestNoCapability(t *testing.T) {
 		t.Error("Start took a non-TCP address")
 	}
 }
+
+// A visitor's address and port can be taken by a new connection before
+// the server has closed the old one. The late close of the old one must
+// not wipe what is known about the new one.
+func TestCloseAfterPortReuse(t *testing.T) {
+	tb := newTable()
+	key := netip.MustParseAddrPort("203.0.113.1:1000")
+	old := tb.open(key, time.Millisecond)
+	tb.add(synFrom(t, "windows", key.String()))
+	fresh := tb.open(key, 2*time.Millisecond)
+	tb.close(key, old)
+	if got := tb.lookup(key); got == nil || got.OS != Windows || got.RTTMs != 2 {
+		t.Fatalf("the newer connection after the older one closed = %+v", got)
+	}
+	tb.close(key, fresh)
+	if tb.lookup(key) != nil || len(tb.conns) != 0 {
+		t.Error("the newer connection outlived its own close")
+	}
+}
+
+// A SYN whose connection never comes is dropped by the timer, with no
+// later SYN needed to trigger the sweep.
+func TestQuietSweep(t *testing.T) {
+	swap(t, &sweepEvery, 5*time.Millisecond)
+	var feed func([]byte)
+	swap(t, &openCapture, func(_ uint16, fn func([]byte)) (io.Closer, error) {
+		feed = fn
+		return &fakeCapture{}, nil
+	})
+	s, err := Start(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 443})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// The table reads its clock with its lock held, so the test sets and
+	// moves the clock under the same lock.
+	now := time.Unix(1000, 0)
+	s.t.mu.Lock()
+	s.t.now = func() time.Time { return now }
+	s.t.mu.Unlock()
+	pending := func() int { s.t.mu.Lock(); defer s.t.mu.Unlock(); return len(s.t.pending) }
+
+	feed(recorded(t, "windows"))
+	time.Sleep(30 * time.Millisecond)
+	if pending() != 1 {
+		t.Fatalf("%d pending before 30 s, want 1", pending())
+	}
+	s.t.mu.Lock()
+	now = now.Add(synTTL)
+	s.t.mu.Unlock()
+	for deadline := time.Now().Add(3 * time.Second); pending() != 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("a SYN with no connection was still held after 30 s with no other SYN arriving")
+		}
+	}
+	// Close twice: the timer stops once.
+	s.Close()
+	s.Close()
+}
+
+// A SYN that carries data is cut at the capture's 256 bytes. The headers
+// are whole, so it still reads.
+func TestParseCutSYNWithData(t *testing.T) {
+	pkt := append(recorded(t, "windows"), make([]byte, 1400)...)
+	s, ok := Parse(pkt[:256])
+	if !ok || Classify(s) != Windows {
+		t.Errorf("a SYN with data, cut at 256 bytes = %+v, %v", s, ok)
+	}
+}
+
+// A round-trip time too small to print is never sent as 0, which would
+// drop rttMs and leave distanceKm alone.
+func TestTinyRTT(t *testing.T) {
+	tb := newTable()
+	key := netip.MustParseAddrPort("203.0.113.1:1000")
+	tb.open(key, 2*time.Microsecond)
+	if got := tb.lookup(key); got == nil || got.RTTMs != 0.01 || got.DistanceKm != 1 {
+		t.Errorf("readout = %+v, want rttMs 0.01 and distanceKm 1", got)
+	}
+}
+
+// Parse takes bytes straight off the wire from anyone who can send a
+// packet. Whatever they are it must not panic or read out of bounds, and
+// what it accepts must stay small and well formed.
+func FuzzParse(f *testing.F) {
+	for _, name := range []string{"windows", "macos", "ios", "android", "linux", "linux-loopback"} {
+		raw, err := os.ReadFile("testdata/" + name + ".hex")
+		if err != nil {
+			f.Fatal(err)
+		}
+		var sb strings.Builder
+		for _, line := range strings.Split(string(raw), "\n") {
+			if !strings.HasPrefix(line, "#") {
+				sb.WriteString(strings.TrimSpace(line))
+			}
+		}
+		b, err := hex.DecodeString(sb.String())
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(b)
+		f.Add(b[:len(b)-3])
+	}
+	f.Add([]byte{0x4f})
+	f.Add([]byte{0x60, 0, 0, 0, 0, 20, 6, 64})
+	f.Fuzz(func(t *testing.T, p []byte) {
+		if len(p) > snapLenForTest {
+			p = p[:snapLenForTest]
+		}
+		s, ok := Parse(p)
+		if !ok {
+			return
+		}
+		if !s.Src.Addr().IsValid() || s.Src.Addr().Is4In6() {
+			t.Errorf("source %v", s.Src)
+		}
+		// 40 bytes of options at most, each named in 3 letters or fewer.
+		if len(s.Options) > 40*4 {
+			t.Errorf("%d bytes of option names", len(s.Options))
+		}
+		if s.WScale < -1 || s.WScale > 255 {
+			t.Errorf("window scale %d", s.WScale)
+		}
+		if h, ok := s.Hops(); ok && (h < 0 || h > maxHops) {
+			t.Errorf("hops %d", h)
+		}
+		switch Classify(s) {
+		case "", Windows, Linux, Android, MacOS, IOS, Apple:
+		default:
+			t.Errorf("os %q", Classify(s))
+		}
+	})
+}
+
+// snapLenForTest is the capture's snapLen, repeated here because that
+// constant is in a Linux-only file and this test runs everywhere.
+const snapLenForTest = 256

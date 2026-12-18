@@ -65,11 +65,21 @@ func TestFilter(t *testing.T) {
 }
 
 // The real thing over loopback: a packet socket, this kernel's own SYN,
-// and TCP_INFO. Skipped where the test may not open a packet socket.
+// and TCP_INFO, once over IPv4 and once over IPv6. Skipped where the test
+// may not open a packet socket.
 func TestLiveCapture(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if snapLen != snapLenForTest {
+		t.Fatalf("snapLen = %d, the fuzz test assumes %d", snapLen, snapLenForTest)
+	}
+	for _, host := range []string{"127.0.0.1", "[::1]"} {
+		t.Run(host, func(t *testing.T) { liveCapture(t, host) })
+	}
+}
+
+func liveCapture(t *testing.T, host string) {
+	ln, err := net.Listen("tcp", host+":0")
 	if err != nil {
-		t.Fatal(err)
+		t.Skipf("no %s here: %v", host, err)
 	}
 	defer ln.Close()
 	s, err := Start(ln.Addr())
@@ -83,7 +93,7 @@ func TestLiveCapture(t *testing.T) {
 	wrapped := s.Listener(ln)
 
 	// A connection to another port must not show up.
-	elsewhere, err := net.Listen("tcp", "127.0.0.1:0")
+	elsewhere, err := net.Listen("tcp", host+":0")
 	if err != nil {
 		t.Fatal(err)
 	}

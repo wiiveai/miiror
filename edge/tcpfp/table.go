@@ -50,21 +50,35 @@ func newTable() *table {
 }
 
 func (t *table) add(s SYN) {
-	now := t.now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	now := t.now()
 	if now.Sub(t.swept) > synTTL/6 {
-		t.swept = now
-		for k, p := range t.pending {
-			if now.Sub(p.seen) >= synTTL {
-				delete(t.pending, k)
-			}
-		}
+		t.sweepLocked(now)
 	}
 	if _, ok := t.pending[s.Src]; !ok && len(t.pending) >= maxPending {
 		return
 	}
 	t.pending[s.Src] = pending{s, now}
+}
+
+// sweep drops every SYN that has waited synTTL. add does this as SYNs
+// arrive, and the Sniffer's timer does it when none do, so a SYN whose
+// connection never came is gone within synTTL + synTTL/6 on a quiet edge
+// too.
+func (t *table) sweep() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.sweepLocked(t.now())
+}
+
+func (t *table) sweepLocked(now time.Time) {
+	t.swept = now
+	for k, p := range t.pending {
+		if now.Sub(p.seen) >= synTTL {
+			delete(t.pending, k)
+		}
+	}
 }
 
 // take removes and returns the SYN for key. Callers hold t.mu.
@@ -80,18 +94,24 @@ func (t *table) take(key netip.AddrPort) (SYN, bool) {
 	return p.syn, true
 }
 
-func (t *table) open(key netip.AddrPort, rtt time.Duration) {
+func (t *table) open(key netip.AddrPort, rtt time.Duration) *live {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	l := &live{rtt: rtt}
 	l.syn, l.hasSYN = t.take(key)
 	t.conns[key] = l
+	return l
 }
 
-func (t *table) close(key netip.AddrPort) {
+// close forgets the connection open returned l for. If the visitor's
+// address and port have since been taken by a newer connection, that one
+// is left alone.
+func (t *table) close(key netip.AddrPort, l *live) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	delete(t.conns, key)
+	if t.conns[key] == l {
+		delete(t.conns, key)
+	}
 }
 
 func (t *table) lookup(key netip.AddrPort) *Readout {
@@ -114,7 +134,9 @@ func (t *table) lookup(key netip.AddrPort) *Readout {
 		}
 	}
 	if l.rtt > 0 {
-		out.RTTMs = math.Round(float64(l.rtt.Microseconds())/10) / 100
+		// Never 0: a 0 would be dropped from the JSON and leave a distance
+		// with no round-trip time beside it.
+		out.RTTMs = math.Max(math.Round(float64(l.rtt.Microseconds())/10)/100, 0.01)
 		out.DistanceKm = DistanceKm(l.rtt)
 	}
 	if *out == (Readout{}) {
