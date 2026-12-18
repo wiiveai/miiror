@@ -1,0 +1,145 @@
+// Package server wires the edge together: its own TLS on one port, a
+// redirect on another, the readout, the static client and the request log.
+package server
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/wiiveai/miiror/edge/peek"
+	"github.com/wiiveai/miiror/edge/readout"
+	"github.com/wiiveai/miiror/edge/reqlog"
+)
+
+// Handler routes /api/readout and the static client, and writes one log
+// line for each connection.
+func Handler(c Config, lg *reqlog.Log) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/api/readout", readout.Handler{LogTTLHours: c.LogTTLHours})
+	mux.Handle("/api/", http.NotFoundHandler())
+	mux.Handle("/", static(c.StaticDir))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if info := peek.FromContext(r.Context()); info != nil && lg != nil && info.FirstUse() {
+			addr, _, err := net.SplitHostPort(r.RemoteAddr)
+			if err != nil {
+				addr = r.RemoteAddr
+			}
+			lg.Write(addr, info.JA4(), info.H2())
+		}
+		h := w.Header()
+		h.Set("Strict-Transport-Security", "max-age=63072000")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		mux.ServeHTTP(w, r)
+	})
+}
+
+// HTTPS returns the server for connections accepted by a peek.Listener.
+// Those connections are already decrypted, so the server speaks HTTP/1.1
+// or prior-knowledge HTTP/2 over them, whichever ALPN chose.
+func HTTPS(h http.Handler) *http.Server {
+	p := new(http.Protocols)
+	p.SetHTTP1(true)
+	p.SetUnencryptedHTTP2(true)
+	return &http.Server{
+		Handler:           h,
+		Protocols:         p,
+		ConnContext:       peek.ConnContext,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
+		// net/http logs client addresses with connection errors. The edge
+		// keeps addresses in the request log only.
+		ErrorLog: log.New(io.Discard, "", 0),
+	}
+}
+
+// Redirect returns the plain-HTTP server: it sends everything to HTTPS on
+// a host the edge serves, after letting next (the ACME challenge handler)
+// take what it wants.
+func Redirect(hosts []string, wrap func(http.Handler) http.Handler) *http.Server {
+	var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, err := net.SplitHostPort(r.Host)
+		if err != nil {
+			host = r.Host
+		}
+		if len(hosts) > 0 && !slices.Contains(hosts, host) {
+			host = hosts[0]
+		}
+		w.Header().Set("Connection", "close")
+		http.Redirect(w, r, "https://"+host+r.URL.RequestURI(), http.StatusMovedPermanently)
+	})
+	if wrap != nil {
+		h = wrap(h)
+	}
+	return &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		ErrorLog:          log.New(io.Discard, "", 0),
+	}
+}
+
+// Listen wraps a TCP listener so its connections end TLS here.
+func Listen(ln net.Listener, cfg *tls.Config) net.Listener {
+	return &peek.Listener{Listener: ln, Config: cfg}
+}
+
+// Run serves until ctx ends.
+func Run(ctx context.Context, c Config) error {
+	tlsCfg, gate, err := tlsConfig(c)
+	if err != nil {
+		return err
+	}
+	lg, err := reqlog.Open(c.LogFile, time.Duration(c.LogTTLHours)*time.Hour)
+	if err != nil {
+		return err
+	}
+	defer lg.Close()
+	go lg.Run(ctx, time.Minute)
+
+	ln, err := net.Listen("tcp", c.Addr)
+	if err != nil {
+		return err
+	}
+	plain, err := net.Listen("tcp", c.RedirectAddr)
+	if err != nil {
+		ln.Close()
+		return err
+	}
+
+	https := HTTPS(Handler(c, lg))
+	var redirect *http.Server
+	if gate != nil {
+		redirect = Redirect(c.ACMEHosts, gate.manager.HTTPHandler)
+		go gate.warm(ctx)
+	} else {
+		redirect = Redirect(nil, nil)
+	}
+
+	errc := make(chan error, 2)
+	go func() { errc <- https.Serve(Listen(ln, tlsCfg)) }()
+	go func() { errc <- redirect.Serve(plain) }()
+	log.Printf("edge listening on %s (https) and %s (redirect), log TTL %dh", c.Addr, c.RedirectAddr, c.LogTTLHours)
+
+	select {
+	case err = <-errc:
+	case <-ctx.Done():
+	}
+	stop, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	https.Shutdown(stop)
+	redirect.Shutdown(stop)
+	if errors.Is(err, http.ErrServerClosed) {
+		err = nil
+	}
+	return err
+}
