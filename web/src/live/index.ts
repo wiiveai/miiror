@@ -29,12 +29,16 @@ export function live({ readout, signals, hud }: Ctx, sections: Record<string, Se
   if (s7) s7.enter = () => { count('section07'); enter7?.(); };
   document.querySelector('#shareBtn')?.addEventListener('click', () => count('share'));
   // Counts the click on a link to wiive. It reads the link's host and nothing about where the visitor goes next.
-  const wiive = (e: Event) => { if (e.target instanceof Element && e.target.closest<HTMLAnchorElement>('a[href]')?.hostname === 'wiive.it') count('wiive'); };
+  // A right click only opens a menu, so of the other buttons only the middle one (a new tab) counts.
+  const wiive = (e: Event) => {
+    if (e.type === 'auxclick' && (e as MouseEvent).button !== 1) return;
+    if (e.target instanceof Element && e.target.closest<HTMLAnchorElement>('a[href]')?.hostname === 'wiive.it') count('wiive');
+  };
   document.addEventListener('click', wiive);
   document.addEventListener('auxclick', wiive);
 
   // With no edge there's nothing more to ask for.
   if (!readout) return;
   if (renderStack(readout.tcp, signals.os)) hud.read('network stack');
-  fetchTrace().then((route) => { if (renderRoute(route)) hud.read('route'); });
+  fetchTrace().then((route) => { if (renderRoute(route, readout.geo?.source)) hud.read('route'); });
 }

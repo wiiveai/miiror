@@ -4,7 +4,7 @@ import readoutFixture from '../fixtures/readout.json';
 import traceFixture from '../fixtures/trace.json';
 import { dnsProvider } from '../src/live';
 import { count, fetchResolver, fetchTrace } from '../src/live/api';
-import { routeRows } from '../src/live/route';
+import { namesPlaces, routeRows } from '../src/live/route';
 import { stackLine } from '../src/live/stack';
 import { parseReadout } from '../src/readout/parse';
 import type { Readout } from '../src/readout/types.gen';
@@ -109,13 +109,28 @@ describe('route', () => {
   });
   it('never shows an address, owner or city on the visitor, and skips a hop with nothing to show', () => {
     const hop = { n: 3, you: true, addrMasked: '203.0.113.▒▒▒', owner: 'Example Corp', city: 'Dallas' } as const;
-    expect(routeRows({ hops: [{ n: 2, rttMs: 1 }, hop] })).toEqual([['3', 'You', '']]);
+    expect(routeRows({ hops: [{ n: 1, addrMasked: '192.0.2.▒▒▒' }, { n: 2, rttMs: 1 }, hop] })).toEqual([['1', '192.0.2.▒▒▒', ''], ['3', 'You', '']]);
   });
   it('has nothing to draw with no route or no hops', () => {
     expect(routeRows(null)).toBeNull();
     expect(routeRows({})).toBeNull();
     expect(routeRows({ reached: false, hops: [] })).toBeNull();
     expect(routeRows({ hops: [{ n: 1 }] })).toBeNull();
+  });
+  it('is hidden when no router answered: "You" alone is not a route', () => {
+    expect(routeRows({ reached: false, hops: [{ you: true }] })).toBeNull();
+    expect(routeRows({ reached: true, hops: [{ n: 2, rttMs: 3 }, { n: 3, you: true }] })).toBeNull();
+  });
+  it('never prints "0 ms away"', () => {
+    const where = (rttMs: number) => routeRows({ hops: [{ n: 1, addrMasked: '192.0.2.▒▒▒', rttMs }] })?.[0][2];
+    expect(where(0.04)).toBe('under 0.1 ms away');
+    expect(where(0.05)).toBe('0.1 ms away');
+    expect(where(0)).toBe('');
+  });
+  it('says the dataset is where owners and cities come from, and only when a row shows one', () => {
+    expect(namesPlaces(traceFixture.route as Readout['route'])).toBe(true);
+    expect(namesPlaces({ hops: [{ n: 1, addrMasked: '192.0.2.▒▒▒', rttMs: 1 }, { n: 2, you: true }] })).toBe(false);
+    expect(namesPlaces(null)).toBe(false);
   });
   it('asks once, with no parameter, and hides on 429, 503, a network error or a body off the contract', async () => {
     const ok = fakeFetch({ status: 200, body: traceFixture });

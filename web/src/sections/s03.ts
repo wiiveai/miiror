@@ -14,10 +14,10 @@ const counted = (says: Say[]): string[] =>
 /** 03 Reveals: what the signals add up to, one line each. `quote` and `how` are HTML, so every value in them is escaped. */
 export function buildSays({ signals: S, readout }: Pick<Ctx, 'signals' | 'readout'>, dns?: string | null): Say[] {
   const apps = [hasOffice(S.fonts) && 'Office', hasAdobe(S.fonts) && 'Adobe apps'].filter(Boolean);
-  const org = employer(readout), langs = baseLanguages(S.langs);
+  const org = employer(readout), langs = baseLanguages(S.langs), src = readout?.geo?.source;
   return ([
     org && ['network owner', `You're on ${esc(org)}'s network.`, 'We look up who owns your network address. It only shows when the owner is a company or a university.', 'NO PROMPT'],
-    dns && ['DNS provider', `${esc(dns)} sees every site you visit.`, 'Your DNS provider. We hand your browser a one-time address and watch which resolver comes asking for it.', 'NO PROMPT'],
+    dns && ['DNS provider', `${esc(dns)} sees every site you visit.`, `Your DNS provider. We hand your browser a one-time address and watch which resolver comes asking for it.${src ? ` We name its network from ${esc(src)}.` : ''}`, 'NO PROMPT'],
     ['incognito', "Incognito wouldn't have hidden any of this.", 'Private windows clear cookies when you close them. Almost everything on this page comes from somewhere else.', 'NO PROMPT'],
     apps.length && ['installed apps', `You have ${apps.join(' and ')} installed.`, `Those apps bring their own fonts. We measured how wide a line of text renders, and ${S.fonts.length} fonts answered.`, 'NO PROMPT'],
     S.battery && ['battery', `Battery ${Math.round(S.battery.level * 100)}%. ${S.battery.charging ? 'Charging.' : 'On battery.'}`, 'Chrome hands this to any page that asks.', 'CHROME ONLY'],

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 
 const VIEWPORTS = [
@@ -10,6 +11,8 @@ const TOKEN = '0123456789abcdef0123456789abcdef01234567';
 /** The one-time name: the only host besides the page's own that the page may ask for. Nothing listens there in dev. */
 const ONE_TIME = /^https:\/\/[0-9a-f]{40}\.d\.localhost\/x$/;
 const answerOneTimeName = (page: Page) => page.route(ONE_TIME, (route) => route.fulfill({ status: 204 }));
+
+const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 
 /** Collects everything the test must fail on: console errors, page errors, and requests that leave the dev server. */
 async function watch(page: Page, origin: string) {
@@ -133,6 +136,7 @@ test.describe('desktop behaviour', () => {
       await expect(page.locator('#kv')).not.toContainText('handshake signature');
       await expect(page.locator('#theirs')).not.toContainText('network owner');
       await expect(page.locator('#logTtl')).not.toContainText('hours');
+      await expect(page.locator('#logTtl')).toContainText('daily totals');
       await page.locator('#s2').evaluate((el) => el.scrollIntoView());
       await page.mouse.wheel(0, 500);
       await page.waitForTimeout(400);
@@ -204,7 +208,6 @@ test.describe('desktop behaviour', () => {
 
 test.describe('the calls that follow the readout', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
-  const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   const ready = async (page: Page, path = '/') => { await answerOneTimeName(page); await page.goto(path); await expect(page.locator('#log .row.id')).toBeVisible(); };
 
   for (const status of [429, 503]) {
@@ -277,6 +280,12 @@ test.describe('the calls that follow the readout', () => {
     await page.locator('#dlBtn').evaluate((el) => el.addEventListener('click', (e) => e.stopImmediatePropagation(), true));
     await expect.poll(() => beacons).toContain('POST /api/count/share');
 
+    // A right click opens a menu and goes nowhere: not counted.
+    await page.locator('#s7 .cta a').first().click({ button: 'right' });
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+    expect(beacons).not.toContain('POST /api/count/wiive');
+
     // Don't leave the page: the click is what's counted.
     await page.evaluate(() => document.addEventListener('click', (e) => e.preventDefault(), true));
     await page.locator('#s7 .cta a').first().click();
@@ -344,4 +353,69 @@ test.describe('the calls that follow the readout', () => {
     const places = { card: out.drawn.join('\n'), share: out.shared.join('\n'), url: page.url(), title: out.title, requests: sent.join('\n') };
     for (const [place, text] of Object.entries(places)) for (const mark of MARKS) expect(text, `${mark} in ${place}`).not.toContain(mark);
   });
+
+  test('hides the route when no router answered', async ({ page }) => {
+    await page.route('**/api/trace', (route) => route.fulfill(json({ v: 1, ms: 1, route: { reached: false, hops: [{ you: true }] } })));
+    await ready(page);
+    await expect(page.locator('#says')).toContainText('Example DNS sees every site you visit.');
+    await expect(page.locator('#route')).toBeHidden();
+  });
+
+  test('names the dataset under the route and the DNS line', async ({ page }) => {
+    await ready(page);
+    await expect(page.locator('#routeSrc')).toHaveText('Owners and cities from fixture location database, 2026-12.');
+    await expect(page.locator('#says')).toContainText('We name its network from fixture location database, 2026-12.');
+  });
 });
+
+// The policy the edge sends, read from its source, plus the one directive dnsHandler adds for the one-time names.
+const edgeCsp = (): string => {
+  const go = readFileSync(new URL('../../edge/server/server.go', import.meta.url), 'utf8');
+  const lines = /const csp = ((?:"[^"]*"[ +\n\t]*)+)/.exec(go)?.[1].match(/"[^"]*"/g) ?? [];
+  const policy = lines.map((l) => l.slice(1, -1)).join('');
+  if (!policy.includes("default-src 'self'")) throw new Error('csp not found in edge/server/server.go');
+  return `${policy}; connect-src 'self' https://*.d.localhost`;
+};
+
+for (const vp of VIEWPORTS) {
+  test.describe(`${vp.name}, under the edge's Content-Security-Policy`, () => {
+    test.use({ viewport: { width: vp.width, height: vp.height } });
+
+    test('shows the route, the packet guess and the DNS line, sends the beacons, and long names fit', async ({ page, baseURL }) => {
+      const LONG = 'EXAMPLE-LONG-NETWORK-NAME-AS64500 - Example Cable Communications Holdings, LLC';
+      const violations: string[] = [];
+      await page.exposeFunction('__violation', (v: string) => { violations.push(v); });
+      await page.addInitScript(() => document.addEventListener('securitypolicyviolation', (e) => (window as unknown as { __violation: (v: string) => void }).__violation(`${e.violatedDirective} ${e.blockedURI}`)));
+      const seen = await watch(page, new URL(baseURL!).origin);
+      const policy = edgeCsp();
+      await page.route('**/*', async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({ response, headers: { ...response.headers(), 'content-security-policy': policy } });
+      }, { times: 1 });
+      await page.route('**/api/trace', (route) => route.fulfill(json({ v: 1, ms: 1, route: { reached: false, hops: [
+        { n: 1, owner: LONG, city: 'Example-City-With-A-Very-Long-Unbroken-Name', addrMasked: '192.0.2.▒▒▒', rttMs: 0.4 },
+        { n: 2, addrMasked: '2001:db8:aaaa:bbbb:▒:▒:▒:▒', rttMs: 0.04 },
+        { n: 3, owner: 'NOSPACES'.repeat(9), rttMs: 3 }, { you: true }] } })));
+      await page.route('**/api/dns/*', (route) => route.fulfill(json({ provider: LONG })));
+      await page.goto('/');
+      await expect(page.locator('#log .row.id')).toBeVisible();
+      await expect(page.locator('#hops li')).toHaveCount(4);
+      await expect(page.locator('#hops li').nth(1)).toContainText('under 0.1 ms away');
+      await expect(page.locator('#stack')).toContainText('a guess');
+      await expect(page.locator('#says')).toContainText(`${LONG} sees every site you visit.`);
+      for (const id of SECTIONS) {
+        await page.locator(`#${id}`).evaluate((el) => el.scrollIntoView());
+        await page.mouse.wheel(0, 300);
+        await page.waitForTimeout(250);
+        expect(await overflow(page), `overflow in ${id}`).toEqual([]);
+      }
+      await expect.poll(() => seen.api).toContain('POST /api/count/section07');
+      expect(seen.api).toContain('GET one-time name');
+      expect(seen.api).toContain('POST /api/count/visit');
+      expect(violations, 'requests the policy refused').toEqual([]);
+      expect(seen.foreign).toEqual([]);
+      // The dev server's own reload socket is not part of the page, and it doesn't connect under this policy.
+      expect(seen.errors.filter((e) => !/vite|WebSocket/i.test(e))).toEqual([]);
+    });
+  });
+}

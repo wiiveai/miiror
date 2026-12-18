@@ -8,7 +8,8 @@ export const footerLine = (h?: number): string =>
 /** The footer: how long the edge keeps logs, as the edge reports it, and the wipe button. */
 export function footer({ readout, recorder, particles }: Ctx, wipes: (() => void)[]): void {
   const h = readout?.logTtlHours;
-  if (readout) $('#logTtl').textContent = footerLine(h);
+  // The visit beacon goes out with or without a readout, so the totals sentence shows either way.
+  $('#logTtl').textContent = footerLine(h);
   const btn = $<HTMLButtonElement>('#wipe');
   btn.addEventListener('click', () => {
     recorder.wipe(); wipes.forEach((w) => w());

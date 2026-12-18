@@ -71,6 +71,11 @@ describe('rows that need the edge', () => {
     const says = buildSays({ signals, readout: { v: 1, ms: 1 } }, '<img src=x>');
     expect(says[0][1]).toBe('&lt;img src=x&gt; sees every site you visit.');
   });
+  it('name the dataset behind the DNS provider, when the readout names one', () => {
+    const how = (readout: Readout) => buildSays({ signals, readout }, 'Example DNS').find((s) => s[0] === 'DNS provider')?.[2];
+    expect(how({ v: 1, ms: 1, geo: { source: 'Example <DB> 2026-12' } })).toContain('We name its network from Example &lt;DB&gt; 2026-12.');
+    expect(how({ v: 1, ms: 1 })).not.toContain('We name its network');
+  });
   it('label the age as a guess', () => {
     expect(buildSays({ signals, readout: null }).find((s) => s[0] === 'speed test')?.[3]).toBe('A GUESS');
   });
