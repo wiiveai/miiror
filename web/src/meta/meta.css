@@ -1,0 +1,29 @@
+/* Section 08 path 1: the drop zone with the download guide beside it, and the list below. */
+.metabox{grid-column:1/-1;min-width:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:20px 28px;align-items:start;margin-top:10px}
+.metabox .drop{grid-column:auto;display:grid;gap:12px;justify-items:center;align-content:center;min-height:100%}
+.metabox .drop p{color:inherit;font-size:inherit}
+.metabox .drop .fine{color:var(--faint);font-size:.85rem;margin:0}
+.metabox .btn.ghost{padding:10px 16px;font-size:14px}
+.metaguide h4{margin:0 0 .5rem;font:600 10.5px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.metaguide ol{margin:0;padding:0 0 0 1.3rem;color:var(--dim);font-size:.92rem;line-height:1.45}
+.paths .metaguide li{display:list-item;padding:3px 0;border:0}
+.metaguide b{color:var(--fg);font-weight:500}
+.metaguide .fine{overflow-wrap:anywhere}
+.metaout{grid-column:1/-1;min-width:0}
+.metaout:empty{display:none}
+.metasum{color:var(--fg);font-size:1.12rem;font-weight:500}
+.metafail{color:var(--fg);font-size:.97rem;border-left:2px solid var(--fg);padding-left:12px;overflow-wrap:anywhere}
+.metascroll{overflow-x:auto;margin:1rem 0}
+.metalist{width:100%;border-collapse:collapse;font:400 13px/1.35 var(--mono)}
+.metalist th{text-align:left;font-weight:600;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);padding:0 12px 8px 0}
+.metalist td{padding:9px 12px 9px 0;border-top:1px solid var(--line);vertical-align:baseline;white-space:nowrap}
+.metalist td:first-child{white-space:normal;overflow-wrap:anywhere;min-width:9rem}
+.metalist td:not(:first-child){color:var(--dim)}
+.metalist :is(td,th):nth-child(2){text-align:right}
+.metalist :is(td,th):last-child{padding-right:0}
+@media (max-width:900px){
+  .metabox{grid-template-columns:minmax(0,1fr)}
+  .metalist{font-size:12px}
+  .metalist td,.metalist th{padding-right:8px}
+  .metalist td:first-child{min-width:6rem}
+}

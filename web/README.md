@@ -21,9 +21,11 @@ The miiror.com client: Vite and TypeScript, no framework, nothing loaded from an
 | `src/sections` | `s01` to `s09`, the footer and the scroll tracker |
 | `src/replay` | the in-memory recorder, the replay and the typing rhythm box |
 | `src/share` | the share card and its 2 buttons |
+| `src/meta` | the Meta export reader for section 08: a zip reader, the parser, the worker and the download guide. The file never leaves the tab |
 | `src/ui` | hud, rail, toast, hesitation label |
 | `src/readout` | the one request to `GET /api/readout`, checked against the contract |
 | `fixtures/readout.json` | what the dev server answers on `/api/readout` |
+| `fixtures/meta` | a Meta export with made-up businesses, for the tests |
 
 ## The readout
 
