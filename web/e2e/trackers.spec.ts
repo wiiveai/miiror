@@ -31,9 +31,9 @@ async function open(page: Page, referer?: string) {
 test('a matched referrer shows that site, its 8 largest companies, and asks for 1 file', async ({ page }) => {
   const seen = watch(page);
   await open(page, 'https://www.news.example/story?id=7');
-  await expect(page.locator('#refHead')).toHaveText("You came from news.example. Here's who was watching there.");
+  await expect(page.locator('#refHead')).toHaveText("You came from news.example. Here's who has code there.");
   await expect(page.locator('#refLede')).toContainText('10 companies have code on news.example');
-  await expect(page.locator('#refLede')).toContainText('These are the 8 seen most.');
+  await expect(page.locator('#refLede')).toContainText('Each one that ran on the page you read got its own copy of you. These are the 8 seen most.');
 
   const rows = page.locator('#trk li');
   await expect(rows).toHaveCount(8);
@@ -51,7 +51,10 @@ test('a matched referrer shows that site, its 8 largest companies, and asks for 
 
   await expect(page.locator('#s5 .trkline')).toHaveText(LINE);
   await expect(page.locator('footer .trkline')).toHaveText(LINE);
-  await expect(page.locator('#s5 .trkhow')).toContainText('asked our server for 1 file named after the site you came from. That request is the only place the name went');
+  // The copy owns up to the Referer header the browser sent with the page load, then names the 1 request the page added.
+  await expect(page.locator('#s5 .trkhow')).toContainText("Your browser named the site you came from to our server when it asked for this page. That's the Referer header, and we don't keep it.");
+  await expect(page.locator('#s5 .trkhow')).toContainText("this page asked our server for 1 file named after it. That's the only place this page sent the name");
+  await expect(page.locator('#s5 .trkhow')).toContainText("What a company collects was measured across every site it's on, not on this one alone.");
   await expect(page.locator('#s5 .trkhow')).toContainText('Server places: Looked up from the build machine.');
   await expect(page.locator('#s5 .trkpick')).toBeHidden();
 
@@ -65,7 +68,9 @@ test('no referrer shows a typical news site, says so, and can switch to shopping
   const seen = watch(page);
   await open(page);
   await expect(page.locator('#refHead')).toHaveText("We can't see where you came from. Here's a typical news site instead.");
-  await expect(page.locator('#refLede')).toContainText('4 companies have code on daily.example, which stands in for a typical news site.');
+  // A stand-in is never called the visitor's own site: nothing here says a company got a copy of "you".
+  await expect(page.locator('#refLede')).toHaveText('4 companies have code on daily.example, which stands in for a typical news site. Each one gets its own copy of whoever reads a page it runs on.');
+  await expect(page.locator('#s5 .trkhow')).not.toContainText('came from');
   await expect(page.locator('#trk li b')).toHaveText(['AdCo', 'StatCo', 'SocialCo', 'VidCo']);
   await expect(page.locator('#diffStage .node')).toHaveCount(4);
   await expect(page.locator('#s5 .trkline')).toHaveText(LINE);
@@ -86,7 +91,8 @@ test('a referrer the snapshot does not have never leaves the browser', async ({ 
   await open(page, 'https://blog.nowhere.example/post');
   await expect(page.locator('#refHead')).toHaveText("You came from blog.nowhere.example. It's not in our tracker data, so here's a typical news site.");
   await expect(page.locator('#trk li')).toHaveCount(4);
-  await expect(page.locator('#s5 .trkhow')).toContainText('here in your browser. It was sent nowhere.');
+  await expect(page.locator('#s5 .trkhow')).toContainText('here in your browser. This page sent it nowhere. Your browser named it to our server in the Referer header when it asked for this page');
+  await expect(page.locator('#refLede')).not.toContainText('copy of you');
   expect(seen.files.sort()).toEqual(['_meta.json', '_sites.json', '_top.json']);
   expect([...seen.files, ...seen.other].filter((r) => r.includes('nowhere'))).toEqual([]);
   expect(seen.errors).toEqual([]);
@@ -124,5 +130,23 @@ for (const [name, fulfil] of [
     // With no site list there is nothing to match, so no site file is asked for.
     expect(seen.files.sort()).toEqual(['_meta.json', '_sites.json']);
     expect([...seen.errors, ...errors]).toEqual([]);
+  });
+}
+
+// The referrer's host is whatever the last page says it is. A long one must wrap, not widen the page.
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+  test.describe(`at ${viewport.width} x ${viewport.height}`, () => {
+    test.use({ viewport });
+    for (const [name, referer] of [
+      ['a matched referrer', 'https://www.news.example/story'],
+      ['no referrer', undefined],
+      ['a referrer with a 250-character host', `https://${Array(4).fill('a'.repeat(60)).join('.')}.example/`],
+    ] as const) {
+      test(`${name} does not scroll sideways`, async ({ page }) => {
+        await open(page, referer);
+        await expect(page.locator('#trk li').first()).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+      });
+    }
   });
 }

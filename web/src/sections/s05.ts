@@ -22,15 +22,18 @@ export function s05({ signals: S, particles }: Ctx): Section {
     const { meta } = snap, all = site.companies, shown = all.slice(0, MAX_NODES), pos = slots(shown.length);
     if (kind) {
       head.textContent = S.ref ? `You came from ${S.ref}. It's not in our tracker data, so here's a typical ${KIND[kind]}.` : `We can't see where you came from. Here's a typical ${KIND[kind]} instead.`;
-    } else head.textContent = `You came from ${site.site}. Here's who was watching there.`;
+    } else head.textContent = `You came from ${site.site}. Here's who has code there.`;
     const n = all.length, co = n === 1 ? 'company has' : 'companies have';
-    lede.textContent = `${n} ${co} code on ${site.site}${kind ? `, which stands in for a typical ${KIND[kind]}` : ''}. Each one gets its own copy of you.${n > shown.length ? ` These are the ${shown.length} seen most.` : ''}`;
+    // The visitor was on the matched site, and never on a stand-in. A company not seen on every page load got no copy every time.
+    const copy = kind ? 'Each one gets its own copy of whoever reads a page it runs on.' : 'Each one that ran on the page you read got its own copy of you.';
+    lede.textContent = `${n} ${co} code on ${site.site}${kind ? `, which stands in for a typical ${KIND[kind]}` : ''}. ${copy}${n > shown.length ? ` These are the ${shown.length} seen most.` : ''}`;
 
-    let placed = false;
+    let placed = false, measured = false;
     trk.innerHTML = shown.map((c) => {
-      const cat = category(c, meta), where = place(c.servers[0]);
+      const cat = category(c, meta), where = place(c.servers[0]), sends = collects(c, meta);
       if (where) placed = true;
-      const what = [...collects(c, meta), c.share > 0 ? `Seen on ${percent(c.share)} of page loads there.` : '', where ? `Answers from ${where}.` : ''].filter(Boolean).join(' ');
+      if (sends.length) measured = true;
+      const what = [...sends, c.share > 0 ? `Seen on ${percent(c.share)} of page loads there.` : '', where ? `Answers from ${where}.` : ''].filter(Boolean).join(' ');
       return `<li><b>${esc(c.company)}</b>${cat ? `<span class="tag">${esc(cat)}</span>` : '<span></span>'}<span>${esc(what)}</span></li>`;
     }).join('');
 
@@ -43,10 +46,13 @@ export function s05({ signals: S, particles }: Ctx): Section {
     });
     particles.setNodes(pos);
 
+    // The browser itself names the referring site to the edge in the Referer header of the page load. The copy says so:
+    // what this page adds is 1 file request on a match, and nothing otherwise.
     how.textContent = [
       snap.asked
-        ? 'To look this up, your browser asked our server for 1 file named after the site you came from. That request is the only place the name went, and our log keeps no file names.'
-        : S.ref ? 'We checked the name of the site you came from against a list, here in your browser. It was sent nowhere.' : '',
+        ? "Your browser named the site you came from to our server when it asked for this page. That's the Referer header, and we don't keep it. To look the site up, this page asked our server for 1 file named after it. That's the only place this page sent the name, and our log keeps no file names."
+        : S.ref ? "We checked the name of the site you came from against a list, here in your browser. This page sent it nowhere. Your browser named it to our server in the Referer header when it asked for this page, and we don't keep that." : '',
+      measured ? "What a company collects was measured across every site it's on, not on this one alone." : '',
       placed && meta.geoNote ? `Server places: ${meta.geoNote}` : '',
     ].filter(Boolean).join(' ');
     how.hidden = !how.textContent;
