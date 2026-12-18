@@ -52,7 +52,7 @@ jobs:
       - name: tofu test
         run: tofu test
 
-      # No load balancer, no CDN, no IAM grant beyond the 7 listed in the
+      # No load balancer, no CDN, no IAM grant beyond the 9 listed in the
       # script, no flow or firewall logs, no service account key.
       - name: Static checks
         run: bash tests/static_checks.sh

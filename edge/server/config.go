@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/wiiveai/miiror/edge/counts"
+	"github.com/wiiveai/miiror/edge/geo"
 	"github.com/wiiveai/miiror/edge/tcpfp"
 )
 
@@ -24,6 +25,12 @@ type Config struct {
 	StaticDir    string // built client, STATIC_DIR
 	LogFile      string // the one request log, LOG_FILE
 	LogTTLHours  int    // LOG_TTL_HOURS
+	GeoDir       string // location, ASN and anonymizer files, GEO_DIR. Empty: no lookups
+	ReverseDNS   bool   // REVERSE_DNS=on asks for the visitor address's PTR name
+	// Geo is not read from the environment: Run opens GeoDir into it. Nil
+	// leaves geo, network and anonymizer out, and the trace and the DNS
+	// provider line without owner and city.
+	Geo *geo.DB
 
 	// Certificates come from ACME for these hosts...
 	ACMEHosts        []string // ACME_HOSTS, comma separated
@@ -67,6 +74,13 @@ func FromEnv() (Config, error) {
 		ACMEEmail:        os.Getenv("ACME_EMAIL"),
 		CertFile:         os.Getenv("TLS_CERT_FILE"),
 		KeyFile:          os.Getenv("TLS_KEY_FILE"),
+		GeoDir:           os.Getenv("GEO_DIR"),
+	}
+	switch v := env("REVERSE_DNS", "off"); v {
+	case "on", "off":
+		c.ReverseDNS = v == "on"
+	default:
+		return c, fmt.Errorf("REVERSE_DNS must be on or off")
 	}
 	for _, h := range strings.Split(env("ACME_HOSTS", "miiror.com"), ",") {
 		if h = strings.ToLower(strings.TrimSpace(h)); h != "" {

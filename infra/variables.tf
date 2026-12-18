@@ -60,6 +60,17 @@ variable "deploy_workflow" {
   }
 }
 
+variable "geo_refresh_workflow" {
+  description = "Path of the one workflow file in that repo that may upload the geo datasets."
+  type        = string
+  default     = ".github/workflows/geo-refresh.yml"
+
+  validation {
+    condition     = can(regex("^\\.github/workflows/[A-Za-z0-9_.-]+\\.ya?ml$", var.geo_refresh_workflow))
+    error_message = "geo_refresh_workflow must be a file under .github/workflows/."
+  }
+}
+
 variable "acme_directory_url" {
   description = "ACME directory the edge gets its certificates from (ACME_DIRECTORY_URL). The default is Let's Encrypt production. Use https://acme-staging-v02.api.letsencrypt.org/directory to try a deploy first."
   type        = string

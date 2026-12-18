@@ -173,6 +173,16 @@ run "bucket_and_identity" {
   }
 
   assert {
+    condition     = google_project_iam_custom_role.datasets_writer.permissions == toset(["storage.objects.create", "storage.objects.delete"])
+    error_message = "The dataset upload may create and replace objects, and nothing else: no read, no list."
+  }
+
+  assert {
+    condition     = google_storage_bucket_iam_member.datasets_writes_geo.condition[0].expression == "resource.name.startsWith(\"projects/_/buckets/miiror-test-assets/objects/datasets/geo/\")"
+    error_message = "The dataset upload must be limited to datasets/geo/, the folder miiror-deploy copies GEO_DIR from."
+  }
+
+  assert {
     condition     = google_project_iam_custom_role.deploy_lookup.permissions == toset(["compute.projects.get"])
     error_message = "The one project-level role must hold compute.projects.get only."
   }
@@ -180,6 +190,26 @@ run "bucket_and_identity" {
 
 run "federation" {
   command = plan
+
+  assert {
+    condition     = google_iam_workload_identity_pool_provider.datasets.attribute_condition == "assertion.repository == \"wiiveai/miiror\" && assertion.ref == \"refs/heads/main\" && assertion.workflow_ref == \"wiiveai/miiror/.github/workflows/geo-refresh.yml@refs/heads/main\""
+    error_message = "Only the geo-refresh workflow of wiiveai/miiror on main may upload datasets."
+  }
+
+  assert {
+    condition     = google_iam_workload_identity_pool_provider.datasets.workload_identity_pool_id != google_iam_workload_identity_pool_provider.github.workload_identity_pool_id
+    error_message = "The dataset upload must have its own pool, so its token can never act as the deploy account."
+  }
+
+  assert {
+    condition     = google_service_account_iam_member.github_is_datasets.role == "roles/iam.workloadIdentityUser" && endswith(google_service_account_iam_member.github_is_datasets.member, "/attribute.repository/wiiveai/miiror")
+    error_message = "The dataset identity may act as the datasets account only, and only for this repo."
+  }
+
+  assert {
+    condition     = google_service_account.datasets.account_id == "miiror-datasets" && google_service_account.deploy.account_id == "miiror-deploy"
+    error_message = "The dataset upload and the deploy must be 2 different accounts."
+  }
 
   assert {
     condition     = google_iam_workload_identity_pool_provider.github.attribute_condition == "assertion.repository == \"wiiveai/miiror\" && assertion.ref == \"refs/heads/main\" && assertion.workflow_ref == \"wiiveai/miiror/.github/workflows/deploy.yml@refs/heads/main\""
@@ -236,6 +266,8 @@ run "startup_script" {
       "ACME_HOSTS=miiror.example",
       "ACME_DIRECTORY_URL=https://acme-v02.api.letsencrypt.org/directory",
       "ACME_CACHE_DIR=/var/lib/miiror/acme",
+      "GEO_DIR=/opt/miiror/datasets/geo",
+      "REVERSE_DNS=off",
       "COUNTS_FILE=/var/lib/miiror/counts.json",
       "RARITY_SALT_DAYS=30",
       "DNS_ADDR=:53",
@@ -245,7 +277,6 @@ run "startup_script" {
       "DNS_AAAA=203.0.113.10",
       "DNS_CAA=letsencrypt.org,pki.goog",
       "TIMING_HOSTS=",
-      "ASN_FILE=/opt/miiror/datasets/ip2asn-combined.tsv.gz",
     ])
     error_message = "edge.env must hold exactly the variables the edge reads, with the paths and ports the unit allows."
   }

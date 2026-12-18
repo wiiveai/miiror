@@ -7,7 +7,7 @@ The Go service on the VM. It ends TLS itself, answers `GET /api/readout` and ser
 - Listens on 443 with its own TLS. Certificates come from ACME (Let's Encrypt by default). Port 80 redirects to HTTPS.
 - Keeps a copy of each connection's raw ClientHello and computes its [JA4](https://github.com/FoxIO-LLC/ja4) from those bytes.
 - Watches the first HTTP/2 frames of each connection and builds the fingerprint `SETTINGS|WINDOW_UPDATE|PRIORITY|pseudo-header order`, for example `1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p` for Chrome.
-- Returns one JSON document per visit that validates against `contract/readout.schema.json`. Today it fills `ip`, `tls`, `h2`, `tcp`, `headers`, `dns.token`, `logTtlHours` and `ms`. A field it can't fill is left out.
+- Returns one JSON document per visit that validates against `contract/readout.schema.json`. Today it fills `ip`, `geo`, `network`, `anonymizer`, `tls`, `h2`, `tcp`, `headers`, `dns.token`, `logTtlHours` and `ms`. A field it can't fill is left out.
 - Serves `web/dist`. Files with a content hash in their name under `/assets/` are cached for a year. Everything else is revalidated.
 - Writes one log line per connection to one file: time, address, JA4, HTTP/2 fingerprint. A timer deletes lines before they reach `LOG_TTL_HOURS`. The file stops taking lines at 64 MiB until a prune makes room, and if a prune fails the file is emptied.
 - Counts 5 events per UTC day at `POST /api/count/<event>`: `visit`, `section07`, `share`, `wiive`, `shared`. The event name in the path is the whole message. The body is never read, no cookie is set or read, and the address is not used, so a count can't be tied to a visit. Rows older than 400 days are deleted.
@@ -19,8 +19,9 @@ The Go service on the VM. It ends TLS itself, answers `GET /api/readout` and ser
 - Sends `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and a `Content-Security-Policy` on every response. The policy is `default-src 'self'` plus `data:` and `blob:` images and inline style attributes, which is what `web` uses. It names no other host.
 - Takes the visitor's address from the TCP connection only. `X-Forwarded-For` and headers like it are never read.
 - Drops a client that stalls: 10 seconds to finish the TLS handshake and the request headers, 30 seconds for a request, 60 for a response, 2 minutes idle.
+- Looks up city, network owner and Tor, relay and datacenter flags from files on the VM, so no lookup service sees the visitor's address. A file is used only when it matches its hash and is not too old. The same files name each hop of a trace and the DNS provider. See `geo/README.md`.
 - Runs the authoritative DNS for the zone when `DNS_A` or `DNS_AAAA` is set, and uses it to see which resolver a visitor's browser asks. See "DNS" below.
-- Makes no outbound request to a third-party service while serving a visit. `GET /api/trace` does send packets, and keeps the rule this way: every probe is an ICMP echo request addressed to the visitor's own address, it carries a fixed payload and nothing about the visitor, and no service is asked about a hop (no reverse DNS, no whois: owner and city come from a dataset on the VM). The only calls out to a service are to the ACME server, from background tasks that load certificates before visitors can use them.
+- Makes no outbound request to a third-party service while serving a visit, unless `REVERSE_DNS=on` (off by default and in `infra`): then it sends one reverse DNS question for the visitor's address to the VM's resolver, cut off at 150 ms. `GET /api/trace` does send packets, and keeps the rule this way: every probe is an ICMP echo request addressed to the visitor's own address, it carries a fixed payload and nothing about the visitor, and no service is asked about a hop (no reverse DNS, no whois: owner and city come from a dataset on the VM). The only calls out to a service are to the ACME server, from background tasks that load certificates before visitors can use them.
 
 ## Layout
 
@@ -32,6 +33,7 @@ The Go service on the VM. It ends TLS itself, answers `GET /api/readout` and ser
 | `peek` | the listener: TLS, plus the copy of the hello and the first HTTP/2 frames |
 | `tcpfp` | SYN capture, the OS signatures, hops and handshake round-trip time |
 | `readout` | builds the JSON from one request |
+| `geo` | city, network owner, owner kind, reverse DNS and anonymizer flags for one address, from local files |
 | `reqlog` | the log file and its expiry |
 | `counts` | the daily counters, the opt-in rarity counts and `/api/stats` |
 | `trace` | `GET /api/trace`: the route from the edge to the visitor, and its rate limit |
@@ -61,6 +63,8 @@ All from the environment. These are the exact names the binary reads. It reads n
 | `ACME_DIRECTORY_URL` | Let's Encrypt production | set to `https://acme-staging-v02.api.letsencrypt.org/directory` for staging |
 | `ACME_CACHE_DIR` | `/var/lib/miiror/acme` | where certificates and the account key are kept |
 | `ACME_EMAIL` | none | optional contact for the ACME account |
+| `GEO_DIR` | none | folder with the files `jobs/geo-refresh` writes, `_meta.json` included. Read once, at start. Unset, or a file missing, too old or not matching its hash: those readout fields are left out |
+| `REVERSE_DNS` | `off` | `on` asks the system resolver for the visitor address's PTR name, for 150 ms at most |
 | `COUNTS_FILE` | `/var/lib/miiror/counts.json` | the counters, saved once a minute and on shutdown |
 | `STATS_TOKEN` | none | bearer token for `GET /api/stats`, 24 characters or more. Unset turns the route off |
 | `RARITY_SALT_DAYS` | `30` | 1 to 365. How long one rarity salt and its hash counts live. The readout returns it as `rarity.rotatesDays` |
@@ -70,7 +74,7 @@ All from the environment. These are the exact names the binary reads. It reads n
 | `DNS_ZONE` | `miiror.com` | the zone served. One-time names live under `d.` of it |
 | `DNS_NS` | `ns1.` and `ns2.` of the zone | comma-separated name servers. The first is the SOA's primary |
 | `DNS_CAA` | `letsencrypt.org` | comma-separated CAs allowed to issue. Change it with `ACME_DIRECTORY_URL` |
-| `ASN_FILE` | none | address-to-network table, the `ip2asn-combined.tsv` or `.tsv.gz` from iptoasn.com. Read at start and again when the file changes. Without it no provider is named |
+| `ASN_FILE` | none | only read when `GEO_DIR` has no ASN database, which then names the DNS provider. An address-to-network table, the `ip2asn-combined.tsv` or `.tsv.gz` from iptoasn.com, read at start and again when the file changes. With neither, no provider is named |
 | `TIMING_HOSTS` | none | comma-separated names of the timing servers, each `t-<region>.<DNS_ZONE>`. The DNS server answers each with a CNAME to `ghs.googlehosted.com`, and the policy lets the page call them. Anything else in the list stops the edge from starting |
 
 Run it locally with a throwaway certificate:
@@ -90,7 +94,7 @@ Returns `{ v, ms, route }`, where `route` is described in `contract/readout.sche
 - The target is the address of the TCP connection the request arrived on. No query parameter, header or body is read, so a request can't name another target. An address that is not on the public internet (loopback, link-local, private, carrier-grade NAT `100.64.0.0/10`, reserved) is not probed.
 - One trace per address per 10 minutes (an IPv6 address counts as its /64) and 20 at once. Over either limit it returns 429 with `Retry-After`. The table of recent addresses is in memory only and an entry is dropped after 10 minutes. Traces are written to no log.
 - It sends one ICMP echo request per TTL, 20 ms apart, up to TTL 30, and one more to each TTL that stayed silent after 1 s. That is at most 60 small packets per trace. It stops when the visitor's address answers, and after 3.5 s it returns the hops it has. A router that answers "unreachable" is listed once and nothing is listed past it.
-- Each hop has its masked address and round-trip time. Owner and city come from `edge/geo` through `trace.Locate`, which `server.go` passes as `nil` until that package is on main. The last hop is `you` and carries no address, owner or city.
+- Each hop has its masked address and round-trip time. Owner and city come from `edge/geo` through `trace.Locate`: `server.go` passes `geo.(*DB).Locate`, which reads memory only. An owner whose kind is unknown is left out. The last hop is `you` and carries no address, owner or city.
 - It opens a raw ICMP socket per trace, which needs `CAP_NET_RAW`. Without it, or when no probe can be sent at all (no route, no IPv6 on the machine), the endpoint returns 503 and the page hides the panel. The firewall has to let ICMP "time exceeded", "destination unreachable" and "echo reply" (and their ICMPv6 forms) back in.
 ## DNS
 
@@ -105,7 +109,7 @@ The token is the only thing that guards the result. There is no cookie and no ch
 
 The table of noted lookups holds at most 100,000 entries. When it is full, new lookups are answered and not noted until entries expire.
 
-`provider` comes from the network number of the resolver's address in `ASN_FILE`: AS13335 is Cloudflare, AS15169 Google, AS19281 Quad9, AS36692 OpenDNS, AS34939 NextDNS. Any other network is named by its owner in that file, which for most visitors is their ISP. An address the file doesn't have gets no `provider`.
+`provider` comes from the network number of the resolver's address in the ASN database `edge/geo` loaded from `GEO_DIR` (or in `ASN_FILE` when there is none): AS13335 is Cloudflare, AS15169 Google, AS19281 Quad9, AS36692 OpenDNS, AS34939 NextDNS. Any other network is named by its owner in that file, which for most visitors is their ISP. An address the file doesn't have, or an owner whose kind is unknown, gets no `provider`.
 
 The zone itself is small: SOA, NS and CAA at the apex, A and AAAA for the apex, the name servers, every name in `ACME_HOSTS` and anything under `d.`. `_acme-challenge` TXT records exist only while a certificate is being ordered: the certificate for `*.d.miiror.com` can only be proved over DNS, so the edge orders it with dns-01 in the background, publishes the record itself, and keeps the certificate next to the others in `ACME_CACHE_DIR`.
 
