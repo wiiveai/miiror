@@ -39,7 +39,7 @@ These are off because of rule 2 in `AGENTS.md`: the edge keeps request logs for 
 | Prefix | What | Who writes it |
 |---|---|---|
 | `fonts/` | the licensed font files. Never in this repo | the founder, by hand |
-| `datasets/` | the location database and the tracker snapshot | `jobs` |
+| `datasets/` | the location database and the tracker snapshot | `jobs`. The tracker snapshot, `datasets/trackers/`, is uploaded by the trackers workflow |
 | `releases/<release id>/` | `edge` and `web.tar.gz`. Deleted after 30 days | the deploy workflow |
 
 A release id is `<commit sha>-<run id>-<run attempt>`. Every attempt gets its own folder, because the deploy account can create objects but can't replace one.
@@ -49,7 +49,7 @@ A release id is `<commit sha>-<run id>-<run attempt>`. Every attempt gets its ow
 `.github/workflows/deploy.yml` runs on a push to `main` that touches `edge`, `web` or `contract`, or by hand.
 
 1. It builds `edge` (static, linux/amd64) and `web`.
-2. It gets a short-lived Google token through Workload Identity Federation. Only `.github/workflows/deploy.yml` of `wiiveai/miiror`, as it stands on `main`, can get one. There is no service account key.
+2. It gets a short-lived Google token through Workload Identity Federation. Only `.github/workflows/deploy.yml` of `wiiveai/miiror`, as it stands on `main`, can get one for the deploy account. There is no service account key.
 3. It takes the SHA-256 of both files and uploads them to `releases/<release id>/`. The deploy account can create objects there and nowhere else.
 4. It runs `sudo miiror-deploy <release id> <edge sha256> <web sha256>` on the VM over SSH through IAP.
 
@@ -62,6 +62,16 @@ On the VM, `miiror-deploy`:
 5. Keeps 3 releases on the VM: the live one, the one before, and 1 more.
 
 Datasets live in `/opt/miiror/datasets`, shared by every release. A rollback does not put old datasets back.
+
+### The tracker snapshot
+
+Section 05 reads the snapshot `jobs/trackers` builds. It is data, not code, so it travels on its own:
+
+1. `.github/workflows/trackers.yml` builds it once a week and uploads it to `datasets/trackers/` in the bucket. The upload job runs no code from the repo. It gets a token for its own account, `miiror-trackers`, which only `.github/workflows/trackers.yml` on `main` can act as. That account can create, replace, delete and list objects under `datasets/trackers/` and nothing else: it can't deploy, can't reach the VM and can't read the fonts.
+2. On the VM, `miiror-deploy` copies `datasets/` on every deploy, and `miiror-trackers-sync.timer` runs `miiror-trackers-sync` once a day, around 05:40 UTC, to copy `datasets/trackers/` on the days between. Both make the VM's folder equal to the bucket's.
+3. The edge serves `/opt/miiror/datasets/trackers` at `/data/trackers/` (`TRACKERS_DIR`). It reads from disk on each request, so nothing restarts.
+
+Until the first upload there is no snapshot: the edge answers 404 there and the page names no company. To copy a new snapshot now: `sudo systemctl start miiror-trackers-sync`.
 
 The unit runs as the user `miiror`, not root, with `CAP_NET_RAW` and `CAP_NET_BIND_SERVICE` and no other capability.
 
@@ -89,6 +99,7 @@ The workflow skips itself until the repository variables in step 5 below are set
 | `DNS_A` | the `ipv4` output. Setting it turns the DNS server on |
 | `DNS_AAAA` | the `ipv6` output |
 | `ASN_FILE` | `/opt/miiror/datasets/ip2asn-combined.tsv.gz`, copied from `datasets/` in the bucket by `miiror-deploy` |
+| `TRACKERS_DIR` | `/opt/miiror/datasets/trackers`, copied from `datasets/trackers/` in the bucket by `miiror-deploy` and, once a day, by `miiror-trackers-sync` |
 
 `STATS_TOKEN`, the bearer token for `GET /api/stats`, is not in `edge.env`. The startup script makes it on the VM, once, in `/etc/miiror/stats.env` (root and `miiror` can read it), and the unit loads that file too. It is never in the repo, the OpenTofu state or the instance metadata. Read it with `sudo cat /etc/miiror/stats.env`. To replace it: delete the file, run `sudo google_metadata_script_runner startup`, then `sudo systemctl restart miiror-edge`.
 
@@ -160,9 +171,9 @@ The apply turns on the APIs it needs. If it fails on an API that was enabled sec
 
 ### 5. Set the repository variables
 
-`tofu output github_variables` prints 5 values. Set each as a repository variable (Settings, Secrets and variables, Actions, Variables). None is a secret.
+`tofu output github_variables` prints 6 values. Set each as a repository variable (Settings, Secrets and variables, Actions, Variables). None is a secret.
 
-`GCP_PROJECT_ID`, `GCP_ZONE`, `GCP_BUCKET`, `GCP_DEPLOY_SERVICE_ACCOUNT`, `GCP_WORKLOAD_IDENTITY_PROVIDER`
+`GCP_PROJECT_ID`, `GCP_ZONE`, `GCP_BUCKET`, `GCP_DEPLOY_SERVICE_ACCOUNT`, `GCP_TRACKERS_SERVICE_ACCOUNT`, `GCP_WORKLOAD_IDENTITY_PROVIDER`
 
 ### 6. Upload the fonts
 
@@ -242,8 +253,9 @@ tofu fmt -check -recursive
 tofu init -backend=false
 tofu validate
 tofu test
-bash tests/static_checks.sh   # no load balancer or CDN, no IAM grant beyond the 7 listed, no logs, no key, the unit keeps what the SYN capture needs
+bash tests/static_checks.sh   # no load balancer or CDN, no IAM grant beyond the 9 listed, no logs, no key, the unit keeps what the SYN capture needs
 bash tests/deploy_test.sh     # miiror-deploy: hashes, health check, rollback
 bash tests/log_ttl_test.sh    # miiror-log-ttl: prunes while the edge is down
+bash tests/trackers_sync_test.sh   # miiror-trackers-sync: copies the snapshot, waits for a deploy, touches nothing else
 shellcheck files/*.sh tests/*.sh
 ```

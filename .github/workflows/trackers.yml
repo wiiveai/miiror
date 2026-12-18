@@ -1,6 +1,8 @@
 name: trackers
 
-# Rebuilds the section 05 tracker snapshot once a week and keeps it as an artifact.
+# Rebuilds the section 05 tracker snapshot once a week, keeps it as an artifact and uploads it to
+# datasets/trackers/ in the private bucket. The VM copies it from there on each deploy and once a day,
+# and the edge serves it at /data/trackers/.
 # The dataset version is pinned in jobs/trackers/config.json. A weekly run refreshes where the servers are.
 on:
   schedule:
@@ -49,10 +51,64 @@ jobs:
         run: echo "::warning::GEO_MMDB_URL is not set, so this snapshot has no server places."
       - name: Print the credit line
         run: node -e "console.log(require('./data/trackers/_meta.json').line)"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: trackers
           path: data/trackers
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 30
+
+  publish:
+    needs: build
+    # Skipped until infra is applied and the repository variables are set, and on any branch but main.
+    if: vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.GCP_TRACKERS_SERVICE_ACCOUNT != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Only this job can ask for a Google token, and it runs no code from the repo or its dependencies:
+    # it downloads the artifact, checks the file names and copies them. The token is for an account that
+    # can write under datasets/trackers/ and nowhere else.
+    permissions:
+      id-token: write
+    env:
+      BUCKET: ${{ vars.GCP_BUCKET }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: trackers
+          path: snapshot
+      # The edge serves these names and no others. Anything else in the artifact stops the upload.
+      - name: Check the snapshot
+        run: |
+          test -s snapshot/_meta.json
+          test -s snapshot/_sites.json
+          test -s snapshot/_top.json
+          stray="$(cd snapshot && find . -mindepth 1 ! -type d | LC_ALL=C grep -Ev '^\./(_(top|sites|meta)\.json|[a-z0-9][a-z0-9.-]/[a-z0-9][a-z0-9.-]{0,252}\.json)$' || true)"
+          if [ -n "$stray" ]; then
+            echo "::error::the snapshot holds files the edge does not serve"
+            echo "$stray" | head -20
+            exit 1
+          fi
+          echo "$(find snapshot -type f | wc -l) files"
+      # Workload Identity Federation with the runner's own gcloud, as in deploy.yml. The file it writes is
+      # not a key: it tells gcloud to trade this job's GitHub OIDC token for a Google token that lasts 1 hour.
+      - name: Authenticate to Google Cloud
+        env:
+          PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          SERVICE_ACCOUNT: ${{ vars.GCP_TRACKERS_SERVICE_ACCOUNT }}
+          PROJECT: ${{ vars.GCP_PROJECT_ID }}
+        run: |
+          umask 077
+          gcloud iam workload-identity-pools create-cred-config "$PROVIDER" \
+            --service-account "$SERVICE_ACCOUNT" \
+            --credential-source-url "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https://iam.googleapis.com/${PROVIDER}" \
+            --credential-source-headers "Authorization=Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            --credential-source-type json \
+            --credential-source-field-name value \
+            --output-file "$RUNNER_TEMP/gcp-credentials.json"
+          gcloud auth login --cred-file "$RUNNER_TEMP/gcp-credentials.json" --quiet
+          gcloud config set project "$PROJECT"
+      # Makes datasets/trackers/ equal to this snapshot: new files replace old ones, and a site that left
+      # the dataset loses its file.
+      - name: Upload to the bucket
+        run: gcloud storage rsync --recursive --delete-unmatched-destination-objects snapshot "gs://$BUCKET/datasets/trackers"

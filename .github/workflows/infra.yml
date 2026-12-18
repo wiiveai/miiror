@@ -52,7 +52,7 @@ jobs:
       - name: tofu test
         run: tofu test
 
-      # No load balancer, no CDN, no IAM grant beyond the 7 listed in the
+      # No load balancer, no CDN, no IAM grant beyond the 9 listed in the
       # script, no flow or firewall logs, no service account key.
       - name: Static checks
         run: bash tests/static_checks.sh
@@ -62,6 +62,7 @@ jobs:
           shellcheck files/*.sh tests/*.sh
           bash -n files/miiror-deploy.sh
           bash -n files/miiror-log-ttl.sh
+          bash -n files/miiror-trackers-sync.sh
 
       # Both run against stubs in a temp folder: no network, no root, no GCP.
       - name: miiror-deploy verifies, health-checks and rolls back
@@ -69,3 +70,6 @@ jobs:
 
       - name: miiror-log-ttl prunes the request log while the edge is down
         run: bash tests/log_ttl_test.sh
+
+      - name: miiror-trackers-sync copies the tracker snapshot and nothing else
+        run: bash tests/trackers_sync_test.sh

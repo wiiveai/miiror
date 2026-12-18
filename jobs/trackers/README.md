@@ -13,7 +13,9 @@ pnpm --filter @miiror/jobs-trackers test
 
 Step 1 needs Node 22 and no packages. Step 2 needs the location database the edge uses, in MaxMind format (`--mmdb` or `MIIROR_GEO_MMDB`), and its SHA-256 (`--mmdb-sha256` or `MIIROR_GEO_MMDB_SHA256`). Step 2 checks the file against that hash before it parses it, and stops if the hash is missing or wrong. `_meta.json` records the hash in `geo.sha256`. `--dns 192.0.2.53` picks a resolver. Both steps take `--out` (default `data/trackers`, which is not committed). Step 1 replaces that directory whole, so it refuses one that holds anything other than an earlier snapshot.
 
-The weekly workflow reads 2 repository variables, `GEO_MMDB_URL` and `GEO_MMDB_SHA256`. Change them together when the edge's database changes. With no URL the run warns and uploads a snapshot with no server places. With a URL and no hash, or a hash that doesn't match, the run fails.
+The weekly workflow uploads the snapshot to `datasets/trackers/` in the private bucket, from a second job that holds the Google token and runs no code from the repo. The VM copies it from there on each deploy and once a day, and the edge serves it at `/data/trackers/` (`infra/README.md`, "The tracker snapshot"). The upload is skipped until `GCP_TRACKERS_SERVICE_ACCOUNT` and the other `GCP_*` repository variables are set.
+
+The build reads 2 repository variables, `GEO_MMDB_URL` and `GEO_MMDB_SHA256`. Change them together when the edge's database changes. With no URL the run warns and uploads a snapshot with no server places. With a URL and no hash, or a hash that doesn't match, the run fails.
 
 ## What it writes
 

@@ -76,7 +76,9 @@ install -m 0755 "$tmp/edge" "$dest/edge"
 tar -xzf "$tmp/web.tar.gz" -C "$dest/web" --no-same-owner --no-same-permissions
 
 # Fonts and datasets are not in the repo. A bucket that does not hold them yet
-# is not an error: the page falls back to system fonts.
+# is not an error: the page falls back to system fonts. datasets/ includes the
+# tracker snapshot, datasets/trackers, which the edge serves from TRACKERS_DIR.
+# miiror-trackers-sync copies the same folder once a day between deploys.
 gcloud storage rsync --recursive --delete-unmatched-destination-objects "$src/fonts" "$dest/web/fonts" ||
   echo "miiror-deploy: no fonts copied from $src/fonts" >&2
 gcloud storage rsync --recursive --delete-unmatched-destination-objects "$src/datasets" "$root/datasets" ||

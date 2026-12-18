@@ -125,6 +125,14 @@ deploy "$id" "$edge_sum" "$web_sum"
 [[ "$(live)" == "$first" ]] || fail "current must point at the first release"
 [[ -f "$MIIROR_ROOT/current/web/index.html" ]] || fail "the web build must be unpacked"
 [[ "$(restarts)" -eq 1 ]] || fail "first deploy must restart the edge once"
+[[ ! -e "$MIIROR_ROOT/datasets/trackers" ]] || fail "with no snapshot in the bucket, none may appear on the VM"
+
+# 2b. A deploy copies the tracker snapshot to the folder TRACKERS_DIR names,
+#     outside the release, readable by the edge's user. Every site is made up.
+mkdir -p "$FAKE_BUCKET/datasets/trackers/ne"
+echo '{"line":"Tracker data: Example, CC BY 4.0."}' >"$FAKE_BUCKET/datasets/trackers/_meta.json"
+echo '{"site":"news.example","companies":[]}' >"$FAKE_BUCKET/datasets/trackers/ne/news.example.json"
+chmod -R go-rwx "$FAKE_BUCKET/datasets"
 
 # 3. A file that doesn't match its hash is not installed, and the edge that is
 #    live is not restarted.
@@ -141,6 +149,10 @@ deploy "$id" "$edge_sum" "$(printf '%064x' 1)"
 deploy "$id" "$edge_sum" "$web_sum"
 second="$id"
 [[ $status -eq 0 && "$(live)" == "$second" ]] || fail "second deploy must go live"
+[[ -s "$MIIROR_ROOT/datasets/trackers/_meta.json" && -s "$MIIROR_ROOT/datasets/trackers/ne/news.example.json" ]] ||
+  fail "a deploy must copy the tracker snapshot to datasets/trackers"
+[[ "$(stat -c %a "$MIIROR_ROOT/datasets/trackers/ne/news.example.json")" == 644 ]] || fail "the snapshot must be readable by the edge's user"
+[[ ! -e "$MIIROR_ROOT/current/web/data" && ! -e "$MIIROR_ROOT/current/trackers" ]] || fail "the snapshot must stay outside the release"
 
 # 5. A release whose edge doesn't answer is rolled back.
 publish bad
