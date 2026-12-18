@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { edgeCsp } from '../edge-headers';
+import { edgeCsp, servedCsp } from '../edge-headers';
 import { expectAllData, load, overflow, SECTIONS, tour, watchErrors } from '../lib';
 
 // WII-6824: the built page works under the edge's Content-Security-Policy.
@@ -21,12 +21,13 @@ async function watchCsp(page: Page) {
   return async () => [...await page.evaluate(() => (window as unknown as { __csp: Violation[] }).__csp), ...logged];
 }
 
-test('the page is served with exactly the policy in edge/server/server.go', async ({ page }) => {
+test('the page is served with the policy in edge/server/server.go and the one directive for its one-time names', async ({ page }) => {
   const res = await page.goto('/');
-  expect(res!.headers()['content-security-policy']).toBe(edgeCsp());
+  expect(res!.headers()['content-security-policy']).toBe(servedCsp());
+  expect(servedCsp()).toBe(`${edgeCsp()}; connect-src 'self' https://*.d.localhost`);
   expect(edgeCsp()).toBe("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
   for (const path of ['/api/readout', '/missing']) {
-    expect((await page.request.get(path)).headers()['content-security-policy'], path).toBe(edgeCsp());
+    expect((await page.request.get(path)).headers()['content-security-policy'], path).toBe(servedCsp());
   }
 });
 

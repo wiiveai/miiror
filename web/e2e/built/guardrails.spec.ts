@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Request } from '@playwright/test';
+import { REGIONS } from '../../src/timing/regions';
 import { load, tour, watchErrors } from '../lib';
 
 // WII-6824, guardrails 1, 3, 4, 7 and 8, on the built page (what ships).
@@ -18,15 +19,25 @@ const CANARY = 'canary-7f3a typed by user-A';
 const CARD_TEXT = [/^miiror$/, /^Trackable$/, /^without a$/, /^single cookie\.$/, /^\d{1,5}$/, /^signals read about me$/, /^cookies used$/, /^\d{1,5} s$/, /^to find my street$/, /^See yours at miiror\.com$/];
 
 /**
- * Every path the built page may ask for: itself, its one API call, the files the build wrote and the fonts its stylesheet names.
+ * Every path the built page may ask for: itself, the edge's calls, the files the build wrote and the fonts its stylesheet names.
  * The list is exact. A path is a place to carry data, so a new endpoint is added here by the PR that adds it.
  */
 function allowedPaths(): string[] {
   const assets = fileURLToPath(new URL('../../dist/assets', import.meta.url));
   const files = readdirSync(assets);
   const fonts = files.filter((f) => f.endsWith('.css')).flatMap((f) => [...readFileSync(`${assets}/${f}`, 'utf8').matchAll(/url\((\/fonts\/[\w.-]+)\)/g)].map((m) => m[1]));
-  return ['/', '/api/readout', ...files.map((f) => `/assets/${f}`), ...fonts];
+  const token = (JSON.parse(readFileSync(fileURLToPath(new URL('../../fixtures/readout.json', import.meta.url)), 'utf8')) as { dns: { token: string } }).dns.token;
+  return [
+    '/', '/api/readout', '/api/trace', `/api/dns/${token}`, ...EVENTS.map((e) => `/api/count/${e}`),
+    '/data/trackers/_meta.json', '/data/trackers/_sites.json', ...REGIONS.map((r) => `/t/${r.id}`),
+    ...files.map((f) => `/assets/${f}`), ...fonts,
+  ];
 }
+/** The anonymous counts the page may post: a fixed path each, no body (tests/hosts.test.ts pins the list in the source). */
+const EVENTS = ['visit', 'shared', 'section07', 'share', 'wiive'];
+const isBeacon = (r: Request) => r.method() === 'POST' && EVENTS.some((e) => new URL(r.url()).pathname === `/api/count/${e}`) && r.postData() === null;
+/** The one-time name that makes the visitor's resolver ask our DNS server. It's the only host besides the page's own, and it's sent no body. */
+const ONE_TIME = /^https:\/\/[0-9a-f]{40}\.d\.localhost\/x$/;
 /** Request headers a browser sets by itself. Anything else was put there by the page. */
 const BROWSER_HEADER = /^(:\w+|host|connection|accept|accept-encoding|accept-language|cache-control|pragma|user-agent|referer|origin|priority|upgrade-insecure-requests|if-modified-since|if-none-match|range|sec-[a-z-]+)$/;
 
@@ -112,12 +123,13 @@ test('a full visit sends nothing the visitor made, stores nothing, asks for noth
   const origin = new URL(baseURL!).origin;
   const made = requests.map((r) => ({ r, url: new URL(r.url()) })).filter(({ url }) => url.protocol !== 'data:' && url.protocol !== 'blob:');
   expect(made.length).toBeGreaterThan(2);
-  expect(made.filter(({ url }) => url.origin !== origin).map(({ url }) => url.href), 'requests to another host').toEqual([]);
-  expect(made.filter(({ r }) => r.method() !== 'GET' || r.postData() != null).map(({ r }) => `${r.method()} ${r.url()}`), 'requests with a body').toEqual([]);
+  expect(made.filter(({ url }) => url.origin !== origin && !ONE_TIME.test(url.href)).map(({ url }) => url.href), 'requests to another host').toEqual([]);
+  expect(made.filter(({ url }) => ONE_TIME.test(url.href)).length, 'one-time name requests').toBeLessThanOrEqual(1);
+  expect(made.filter(({ r }) => (r.method() !== 'GET' && !isBeacon(r)) || r.postData() != null).map(({ r }) => `${r.method()} ${r.url()}`), 'requests with a body').toEqual([]);
   expect(made.filter(({ url }) => url.search !== '' || url.username !== '').map(({ url }) => url.href), 'requests with a query').toEqual([]);
   const allowed = allowedPaths();
   expect(allowed.length).toBeGreaterThan(4);
-  expect(made.filter(({ url }) => !allowed.includes(url.pathname) || url.hash !== '').map(({ url }) => url.pathname + url.hash), 'paths the page has no reason to ask for').toEqual([]);
+  expect(made.filter(({ url }) => url.origin === origin && (!allowed.includes(url.pathname) || url.hash !== '')).map(({ url }) => url.pathname + url.hash), 'paths the page has no reason to ask for').toEqual([]);
   expect(made.filter(({ url }) => url.pathname === '/api/readout')).toHaveLength(1);
   expect(sockets, 'web sockets').toEqual([]);
   const secrets = [CANARY, encodeURIComponent(CANARY), 'canary-7f3a', deviceId, encodeURIComponent(deviceId), deviceId.replaceAll('·', ''), employer, encodeURIComponent(employer), 'reduced-motion', 'forced-colors'];

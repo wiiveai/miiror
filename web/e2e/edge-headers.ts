@@ -14,10 +14,18 @@ export function edgeCsp(): string {
   return policy;
 }
 
+/**
+ * What the edge sends with the DNS server on and no timing hosts: csp plus the one directive that names the one-time names.
+ * edge/server/timing.go builds it the same way (Config.policy), and its Go tests pin the string for miiror.com.
+ */
+export function servedCsp(zone = 'localhost'): string {
+  return `${edgeCsp()}; connect-src 'self' https://*.d.${zone}`;
+}
+
 /** The headers server.go's Handler sets on every response. HSTS is left out: this server speaks plain HTTP on localhost. */
 export function edgeHeaders(): Record<string, string> {
   return {
-    'Content-Security-Policy': edgeCsp(),
+    'Content-Security-Policy': servedCsp(),
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
   };

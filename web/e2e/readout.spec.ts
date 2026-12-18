@@ -33,17 +33,22 @@ for (const [name, fulfil] of BODIES) {
     const keys = await page.locator('#log .k').allTextContents();
     expect(keys[0]).toBe('time zone');
     expect(keys).toContain('device ID');
-    for (const sel of ['#stepNet', '#stepTime', '#route', '#netSrc']) await expect(page.locator(sel)).toBeHidden();
+    for (const sel of ['#stepNet', '#netSrc']) await expect(page.locator(sel)).toBeHidden();
+    // Step 2 shows what the browser timed itself, so it can still be there. What the edge measured is not.
+    for (const sel of ['#timeMsg', '#pings']) await expect(page.locator(sel)).toHaveText('');
     await expect(page.locator('#stepGeo')).toBeVisible();
     await expect(page.locator('#vpn')).toContainText('Your clock says');
-    await expect(page.locator('#logTtl')).toHaveText("Everything you did on this page ran in your browser, and it's gone when you close the tab.");
-    await expect(page.locator('#ring')).not.toHaveClass(/on/);
+    await expect(page.locator('#logTtl')).toHaveText("Our server keeps daily totals, like how many visits, with nothing about you in them. Everything else on this page ran in your browser, and it's gone when you close the tab.");
+    await expect(page.locator('#ringLabel')).toHaveText(RING_OR_NOTHING);
     expect(await page.locator('#says li').count()).toBeGreaterThanOrEqual(3);
     await expect(page.locator('#devid')).not.toBeEmpty();
     expect(await page.locator('main').innerText()).not.toMatch(NONSENSE);
     expect(errors).toEqual([]);
   });
 }
+
+/** The browser's own region timing can still draw a ring when the readout gives none. What it must never draw is a ring from a bad number. */
+const RING_OR_NOTHING = /^(± [1-9][\d,]* km)?$/;
 
 test('numbers out of range hide their own row and leave the rest', async ({ page }) => {
   const errors = watchErrors(page);
@@ -55,8 +60,9 @@ test('numbers out of range hide their own row and leave the rest', async ({ page
   })));
   await load(page);
   await tour(page, 150);
-  for (const sel of ['#stepNet', '#stepTime', '#route']) await expect(page.locator(sel)).toBeHidden();
-  await expect(page.locator('#ring')).not.toHaveClass(/on/);
+  for (const sel of ['#stepNet']) await expect(page.locator(sel)).toBeHidden();
+  for (const sel of ['#timeMsg', '#pings']) await expect(page.locator(sel)).toHaveText('');
+  await expect(page.locator('#ringLabel')).toHaveText(RING_OR_NOTHING);
   await expect(page.locator('#logTtl')).not.toContainText('hour');
   // What was in range still shows.
   await expect(page.locator('#log')).toContainText('203.0.113.');
@@ -73,9 +79,8 @@ test('a partial readout shows the rows it can fill', async ({ page }) => {
   await load(page);
   await tour(page, 150);
   await expect(page.locator('#stepNet')).toContainText("It's about 0.8 km wide.");
-  await expect(page.locator('#stepTime')).toBeHidden();
-  await expect(page.locator('#route')).toContainText('9 hops in between');
-  await expect(page.locator('#route')).not.toContainText('ms away');
+  await expect(page.locator('#timeMsg')).toHaveText('');
+  await expect(page.locator('#pings')).toHaveText('');
   expect(await page.locator('#log .k').allTextContents()).not.toContain('handshake');
   expect(await page.locator('main').innerText()).not.toMatch(NONSENSE);
   expect(errors).toEqual([]);
@@ -108,7 +113,6 @@ test('the hop count is labelled a guess, and "permissions asked" counts the prom
   await context.grantPermissions(['geolocation']);
   await context.setGeolocation({ latitude: 0, longitude: 0, accuracy: 12 });
   await load(page);
-  await expect(page.locator('#hops')).toContainText('a guess');
   await expect(page.locator('#permN')).toHaveText('0');
   await page.locator('#s2').evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await expect(page.locator('#pings')).toHaveText(/6 hops, a guess/);
@@ -120,9 +124,9 @@ test('numbers too small to print hide their row instead of showing "0 km"', asyn
   await page.route('**/api/readout', (route) => route.fulfill(json({ ...fixture, geo: { ...fixture.geo, radiusKm: .02 }, tcp: { hops: 1, rttMs: .04, distanceKm: .01 } })));
   await load(page);
   await tour(page, 150);
-  for (const sel of ['#stepNet', '#stepTime']) await expect(page.locator(sel)).toBeHidden();
-  await expect(page.locator('#ring')).not.toHaveClass(/on/);
-  await expect(page.locator('#route')).toContainText('1 hop in between');
+  await expect(page.locator('#stepNet')).toBeHidden();
+  for (const sel of ['#timeMsg', '#pings']) await expect(page.locator(sel)).toHaveText('');
+  await expect(page.locator('#ringLabel')).toHaveText(RING_OR_NOTHING);
   expect(await page.locator('main').innerText()).not.toMatch(NONSENSE);
 });
 

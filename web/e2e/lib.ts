@@ -42,7 +42,9 @@ export async function expectAllData(page: Page): Promise<void> {
   await expect(page.locator('#stepNet')).toContainText("It's about 40 km wide.");
   await expect(page.locator('#netSrc')).toContainText('fixture location database');
   await expect(page.locator('#stepTime')).toContainText('That\'s approximate.');
-  await expect(page.locator('#route')).toContainText('6 hops in between');
+  await expect(page.locator('#pings')).toContainText('6 hops, a guess');
+  await expect(page.locator('#route')).toContainText('The route to you');
+  await expect(page.locator('#hops')).toContainText('Example Backbone');
   await expect(page.locator('#vpn')).toContainText('Your clock says');
   expect(await page.locator('#says li').count()).toBeGreaterThanOrEqual(4);
   await expect(page.locator('#says')).toContainText('Example DNS sees every site you visit.');
@@ -82,6 +84,8 @@ export const overflow = (page: Page): Promise<string[]> => page.evaluate(() => {
   for (const el of document.querySelectorAll<HTMLElement>('body *')) {
     const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
     if (!r.width || !r.height || cs.visibility === 'hidden' || cs.opacity === '0') continue;
+    // The ad blocker check puts one box off screen for 600 ms on purpose (src/fingerprint/adblock.ts).
+    if (el.classList.contains('adsbox')) continue;
     if (r.right > vw + 1 || r.left < -1) wide.push(`${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''}.${el.className} ${Math.round(r.left)}..${Math.round(r.right)}`);
   }
   return wide;
