@@ -259,7 +259,7 @@ Check these against Google's price list before the first apply. They are list pr
 What keeps rule 2:
 
 - nginx writes no access log and no error log.
-- Cloud Run writes its own request log, with your address, to Cloud Logging. `google_logging_project_exclusion.timing` drops every Cloud Run line in the project before it is stored. The services wait for it. `static_checks.sh` fails if it goes.
+- Cloud Run writes its own request log, with your address, to Cloud Logging. `google_logging_project_exclusion.timing` drops every Cloud Run line in the project before it is stored. The services wait for it. `static_checks.sh` fails if it goes. The exclusion acts on this project's own log bucket. A log sink set on the organisation or folder above the project is outside this code and would still get a copy, so check there is none before the first apply: `gcloud logging sinks list --organization <id>`.
 - The service runs as `miiror-timing`, an account that is granted nothing.
 - Nobody is granted the right to call it. The caller check is switched off on the service instead, so no grant names everyone.
 
