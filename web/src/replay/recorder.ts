@@ -47,8 +47,14 @@ export function createRecorder(hooks: Hooks): Recorder {
     if (paused) { paused = false; mark('pause', `hesitated <b>${((now - lastMove) / 1000).toFixed(1)} s</b> on “${esc(secAt(scrollY + my))}”`); hooks.onResume(); }
     lastMove = now; rec(now);
   }, { passive: true });
+  const touch = matchMedia('(pointer:coarse)');
   addEventListener('scroll', () => {
-    rec(performance.now());
+    const now = performance.now();
+    rec(now);
+    if (touch.matches) {
+      if (paused) { paused = false; mark('pause', `paused scrolling <b>${((now - lastMove) / 1000).toFixed(1)} s</b> on “${esc(secAt(scrollY + innerHeight / 2))}”`); hooks.onResume(); }
+      lastMove = now;
+    }
     if (scrollY > lastY) upFrom = scrollY;
     else if (upFrom - scrollY > innerHeight * .6) { mark('up', `scrolled back up to “${esc(secAt(scrollY + innerHeight / 2))}”`); upFrom = scrollY; }
     lastY = scrollY;

@@ -41,7 +41,7 @@ export function s05({ signals: S, particles }: Ctx): Section {
     shown.forEach((c, i) => {
       // Category, then the server place, each on its own line and only when the snapshot has it.
       const sub = [category(c, meta), place(c.servers[0])].flatMap((t) => (t ? `<small>${esc(t)}</small>` : [])).join('');
-      const d = el('div', 'node' + (pos[i].y > .3 ? ' up' : ''), esc(c.company) + sub);
+      const d = el('div', 'node' + (pos[i].y > .3 ? ' up' : '') + (pos[i].x > .5 ? ' r' : pos[i].x < -.5 ? ' l' : ''), esc(c.company) + sub);
       d.style.setProperty('--x', String(pos[i].x)); d.style.setProperty('--y', String(pos[i].y)); st.append(d);
     });
     particles.setNodes(pos);

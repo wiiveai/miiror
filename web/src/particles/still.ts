@@ -17,6 +17,10 @@ export interface StillView {
 export interface Still {
   /** Puts the 2D canvas up in place of the WebGL one, or takes it down. */
   show(on: boolean): void;
+  /** The 2D canvas's own CSS height, or 0 when it isn't up. */
+  height(): number;
+  /** Limits where it draws, as the phone layout does for the WebGL canvas. */
+  clip(path: string): void;
   /** Keeps a copy of what's drawn now, so the next shape can fade in over it. */
   hold(): void;
   /** Draws the points. `mix` is 0..1: how far the new shape has faded in over the held one. */
@@ -45,6 +49,8 @@ export function createStill(gl: HTMLCanvasElement): Still {
       if (cv) cv.hidden = !on;
       held = false;
     },
+    height: () => cv?.clientHeight ?? 0,
+    clip(path) { if (cv) cv.style.clipPath = path; },
     hold() {
       if (!cv || !c || !cv.width || !cv.height) return;
       back ??= document.createElement('canvas');

@@ -80,9 +80,10 @@ describe('guardrail 3: a guess is labelled, a missing signal is hidden', () => {
     const fallbacks = sources.flatMap(([file, text]) => [...text.matchAll(/readout\??\.[\w?.]+\s*(\|\||\?\?)\s*(['"`\d][^;,)]*)/g)].map((m) => `${file}: ${m[0]}`));
     expect(fallbacks).toEqual([]);
   });
-  it('starts "permissions asked" at 0 and counts the one prompt the page can raise', () => {
+  it('starts "permissions asked" at 0 and counts each prompt the page can raise', () => {
     expect(html).toMatch(/<b id="permN">0<\/b> permissions asked/);
     expect(src('src/sections/s02.ts')).toMatch(/asked\(\);[\s\S]*getCurrentPosition\(/);
+    expect(src('src/mobile/index.ts')).toMatch(/asked\(\);[\s\S]{0,60}await ask\(\)/);
   });
 });
 
@@ -99,8 +100,16 @@ describe('guardrail 4: nothing that needs a prompt is read without a button pres
   it('keeps only the accuracy of a position, never the coordinates', () => {
     expect(naming(/\.latitude|\.longitude|coords\.(?!accuracy)/)).toEqual([]);
   });
-  it('has no camera, microphone, motion, clipboard, notification or device read at all', () => {
-    expect(naming(/getUserMedia|getDisplayMedia|enumerateDevices|DeviceMotionEvent|DeviceOrientationEvent|devicemotion|deviceorientation|clipboard\.read|readText\(|clipboardData|Notification\b|permissions\.query|requestPermission|navigator\.(usb|bluetooth|hid|serial)|requestDevice/)).toEqual([]);
+  it('has no camera, microphone, clipboard, notification or device read at all', () => {
+    expect(naming(/getUserMedia|getDisplayMedia|enumerateDevices|clipboard\.read|readText\(|clipboardData|Notification\b|permissions\.query|navigator\.(usb|bluetooth|hid|serial)|requestDevice/)).toEqual([]);
+  });
+  it('reads tilt only after a press and the browser\'s own prompt', () => {
+    expect(naming(/DeviceMotionEvent|devicemotion/)).toEqual([]);
+    expect(naming(/DeviceOrientationEvent|deviceorientation|requestPermission/)).toEqual(['src/mobile/index.ts', 'src/mobile/tilt.ts']);
+    expect(src('src/mobile/tilt.ts')).toMatch(/!vendor\.startsWith\('Apple'\)[\s\S]*return api\.requestPermission \? \(\) => api\.requestPermission!\(\) : null;/);
+    const ui = src('src/mobile/index.ts'), press = ui.slice(ui.indexOf('const press = async'), ui.indexOf("b.addEventListener('click', press)"));
+    expect(press).toMatch(/await ask\(\)[\s\S]*if \(answer !== 'granted'\) return[\s\S]*addEventListener\('deviceorientation'/);
+    expect(ui.match(/addEventListener\('deviceorientation'/g)).toHaveLength(1);
   });
 });
 
@@ -172,7 +181,7 @@ describe('guardrail 8: accessibility settings and the employer network stay on t
   it('reads one accessibility setting, in one place, to decide how to draw', () => {
     // dom.ts decides how to draw. fingerprint/a11y.ts reads the settings to show them on the page, and the device ID is built without it (tests/fingerprint.test.ts).
     expect(naming(A11Y)).toEqual(['src/dom.ts', 'src/fingerprint/a11y.ts']);
-    expect(naming(/reducedMotion\(/)).toEqual(['src/particles/index.ts', 'src/replay/player.ts', 'src/sections/s01.ts', 'src/sections/s02.ts', 'src/timing/step.ts']);
+    expect(naming(/reducedMotion\(/)).toEqual(['src/mobile/index.ts', 'src/particles/index.ts', 'src/replay/player.ts', 'src/sections/s01.ts', 'src/sections/s02.ts', 'src/timing/step.ts']);
     // Never as a signal: it isn't in the device ID, a section's rows or the count on the card.
     expect(naming(/reducedMotion|matchMedia/, sources.filter(([f]) => /^src\/(share|readout|ui\/hud)/.test(f) || f === 'src/signals/deviceId.ts' || f === 'src/signals/hash.ts'))).toEqual([]);
     expect(src('src/signals/index.ts').match(/matchMedia\(/g)).toHaveLength(1);

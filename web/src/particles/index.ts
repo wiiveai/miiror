@@ -2,6 +2,8 @@ import { $$, reducedMotion } from '../dom';
 import { gauss, mulberry } from './rng';
 import { openGl, watchContext, type Gl } from './gl';
 import { createStill } from './still';
+import { clipFor } from '../mobile/clip';
+import { createQuality } from '../mobile/quality';
 import { MODES, genDiffuse, genDust, genFigure, genHeld, genMap, genPrint, type Mode } from './shapes';
 
 export type { Mode } from './shapes';
@@ -15,6 +17,8 @@ export interface Particles {
   /** The map's ring radius (in stage units) and zoom. */
   setMap(ring: number, zoom: number): void;
   setPointer(x: number, y: number): void;
+  /** The phone's tilt, -1..1 on each axis, or null to follow the pointer. */
+  setTilt(x: number, y: number): void;
   /** Where the section 05 streams end, in stage units. None, and the scene stays dust. */
   setNodes(nodes: readonly { x: number; y: number }[]): void;
   /** Builds the two shapes that are drawn from the device seed. */
@@ -34,7 +38,9 @@ export interface Particles {
 export function createParticles(cv: HTMLCanvasElement, onRing: (diameterPx: number) => void): Particles {
   const RM = reducedMotion();
   let W = innerWidth, H = innerHeight, DPR = Math.min(devicePixelRatio || 1, 2);
-  const N = W < 900 ? 11000 : (navigator.hardwareConcurrency || 4) >= 8 ? 30000 : 18000;
+  const q = createQuality({ width: W, cores: navigator.hardwareConcurrency || 4, memory: (navigator as { deviceMemory?: number }).deviceMemory }, (n) => { document.documentElement.dataset.particles = String(n); });
+  const N = q.max;
+  document.documentElement.dataset.particles = String(N);
   const P = new Float32Array(N * 2), V = new Float32Array(N * 2), SEED = new Float32Array(N), K = new Float32Array(N), OFF = new Float32Array(N * 2), LASTU = new Float32Array(N);
   const DUST = genDust(mulberry(4321), N);
   {
@@ -52,7 +58,7 @@ export function createParticles(cv: HTMLCanvasElement, onRing: (diameterPx: numb
   };
 
   let mode: Mode = 'figure', reveal = 0, light = 0, wiped = false;
-  let mx = -999, my = -999, yaw = 0, pitch = 0, zoom = 1, ringR = .85, ringT = .85, zoomT = 1;
+  let tilt: { x: number; y: number } | null = null, mx = -999, my = -999, yaw = 0, pitch = 0, zoom = 1, ringR = .85, ringT = .85, zoomT = 1;
   let stageEl: HTMLElement | null = null, alphaNow = .5;
   let nodes: readonly { x: number; y: number }[] = [];
 
@@ -67,8 +73,9 @@ export function createParticles(cv: HTMLCanvasElement, onRing: (diameterPx: numb
   watchContext(cv, () => { g = null; swap(); }, () => { g = openGl(cv, SEED, P); swap(); resize(); });
 
   function resize() {
-    W = innerWidth; H = innerHeight; DPR = Math.min(devicePixelRatio || 1, 2);
-    cv.width = W * DPR; cv.height = H * DPR;
+    W = innerWidth; H = cv.clientHeight || still.height() || innerHeight; DPR = Math.min(devicePixelRatio || 1, 2);
+    const bw = Math.floor(W * DPR), bh = Math.floor(H * DPR);
+    if (cv.width !== bw || cv.height !== bh) { cv.width = bw; cv.height = bh; }
     if (g) g.gl.viewport(0, 0, cv.width, cv.height);
     $$('.stage').forEach((s) => { const r = s.getBoundingClientRect(); s.style.setProperty('--u', Math.min(r.width, r.height) * .42 + 'px'); });
   }
@@ -77,14 +84,17 @@ export function createParticles(cv: HTMLCanvasElement, onRing: (diameterPx: numb
     requestAnimationFrame(frame);
     // Calm: nothing moves on its own. Each point sits on its target, and the frame is redrawn only when the target changes.
     const calm = RM || !g, dt = Math.min(100, now - lastNow); lastNow = now;
-    const t = calm ? 0 : now / 1000, sh = SH[mode], m = MODES[wiped || !sh ? 'dust' : mode];
+    if (!calm) q.frame(now);
+    const n = q.count(), t = calm ? 0 : now / 1000, sh = SH[mode], m = MODES[wiped || !sh ? 'dust' : mode];
     let cx = W * .5, cy = H * .5, unit = Math.min(W, H) * .4, has = false;
     if (stageEl) { const r = stageEl.getBoundingClientRect(); cx = r.left + r.width / 2; cy = r.top + r.height / 2; unit = Math.min(r.width, r.height) * .42; has = true; }
     const narrow = W < 900;
     if (calm) { yaw = pitch = 0; zoom = zoomT; ringR = ringT; }
-    else { yaw += (((mx < 0 ? W / 2 : mx) - cx) / W * 1.1 - yaw) * .05; pitch += (((my < 0 ? H / 2 : my) - cy) / H * .5 - pitch) * .05; zoom += (zoomT - zoom) * .04; ringR += (ringT - ringR) * .05; }
+    else { yaw += ((tilt ? tilt.x * .55 : ((mx < 0 ? W / 2 : mx) - cx) / W * 1.1) - yaw) * .05; pitch += ((tilt ? tilt.y * .25 : ((my < 0 ? H / 2 : my) - cy) / H * .5) - pitch) * .05; zoom += (zoomT - zoom) * .04; ringR += (ringT - ringR) * .05; }
+    if (narrow) { const path = clipFor(has ? stageEl!.getBoundingClientRect() : null, W, H); cv.style.clipPath = path; still.clip(path); }
+    else if (cv.style.clipPath) { cv.style.clipPath = ''; still.clip(''); }
     const cyw = Math.cos(yaw), syw = Math.sin(yaw);
-    const fillN = has && sh ? Math.floor(N * m.fill * (mode === 'figure' ? reveal : 1)) : 0;
+    const fillN = has && sh ? Math.floor(n * m.fill * (mode === 'figure' ? reveal : 1)) : 0;
     const R2 = 120 * 120, kind = m.kind, lightOn = html.classList.contains('light');
     let place = true;
     if (calm) {
@@ -98,17 +108,17 @@ export function createParticles(cv: HTMLCanvasElement, onRing: (diameterPx: numb
       lastKey = key; lastLight = lightOn;
       if (mix < 1) mix = Math.min(1, mix + dt / 350);
     }
-    for (let i = 0; place && i < N; i++) {
-      const j = 2 * i, q = 3 * i; let tx: number, ty: number, tele = false;
+    for (let i = 0; place && i < n; i++) {
+      const j = 2 * i, o = 3 * i; let tx: number, ty: number, tele = false;
       if (sh && i < fillN) {
-        if (kind === 1) { const x = sh[q], y = sh[q + 1], z = sh[q + 2]; tx = cx + (x * cyw + z * syw) * unit; ty = cy - (y - z * pitch * .5) * unit; }
-        else if (kind === 2) { tx = cx + sh[q] * unit * zoom; ty = cy - sh[q + 1] * unit * zoom; }
+        if (kind === 1) { const x = sh[o], y = sh[o + 1], z = sh[o + 2]; tx = cx + (x * cyw + z * syw) * unit; ty = cy - (y - z * pitch * .5) * unit; }
+        else if (kind === 2) { tx = cx + sh[o] * unit * zoom; ty = cy - sh[o + 1] * unit * zoom; }
         else {
-          const nd = nodes[sh[q]], ty_ = sh[q + 2];
+          const nd = nodes[sh[o]], ty_ = sh[o + 2];
           if (ty_ < .14) { tx = cx + OFF[j] * unit * .07; ty = cy + OFF[j + 1] * unit * .07; }
           else if (ty_ < .4) { tx = cx + (nd.x + OFF[j] * .05) * unit; ty = cy - (nd.y + OFF[j + 1] * .05) * unit; }
           else {
-            const u = (sh[q + 1] + t * .09 * (.5 + SEED[i])) % 1; if (u < LASTU[i]) tele = true; LASTU[i] = u;
+            const u = (sh[o + 1] + t * .09 * (.5 + SEED[i])) % 1; if (u < LASTU[i]) tele = true; LASTU[i] = u;
             const w = Math.sin(u * 3.1416) * OFF[j] * .09;
             tx = cx + (nd.x * u - nd.y * w) * unit; ty = cy - (nd.y * u + nd.x * w) * unit;
           }
@@ -127,7 +137,7 @@ export function createParticles(cv: HTMLCanvasElement, onRing: (diameterPx: numb
     const mapOn = mode === 'map' && has && !!sh;
     if (mapOn) onRing(ringR * unit * 2);
     if (!g) {
-      still.paint(P, SEED, N, {
+      still.paint(P, SEED, n, {
         w: W, h: H, dpr: DPR, light: lightOn, alpha: m.alpha * (narrow && has ? (lightOn ? .3 : .5) : 1), size: m.size, formed: m.kind !== 0,
         ring: mapOn && !wiped ? { x: cx, y: cy, r: ringR * unit } : null,
       }, mix);
@@ -143,7 +153,7 @@ export function createParticles(cv: HTMLCanvasElement, onRing: (diameterPx: numb
     gl.uniform4f(loc.u_ring, cx, cy, ringR * unit, mapOn && !wiped ? 1 : 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     const alpha = alphaNow * (light > .5 ? (m.kind ? 1.5 : .5) : 1);
-    const draw = (pos: Float32Array, a: number) => { gl.bufferSubData(gl.ARRAY_BUFFER, 0, pos); gl.uniform1f(loc.u_alpha, a); gl.drawArrays(gl.POINTS, 0, N); };
+    const draw = (pos: Float32Array, a: number) => { gl.bufferSubData(gl.ARRAY_BUFFER, 0, pos); gl.uniform1f(loc.u_alpha, a); gl.drawArrays(gl.POINTS, 0, n); };
     // Reduced motion: the old shape fades out where it stood while the new one fades in.
     if (calm && mix < 1 && PREV) draw(PREV, alpha * (1 - mix));
     draw(P, calm && PREV ? alpha * mix : alpha);
@@ -154,6 +164,7 @@ export function createParticles(cv: HTMLCanvasElement, onRing: (diameterPx: numb
     setReveal(v) { reveal = v; },
     setMap(ring, z) { ringT = ring; zoomT = z; },
     setPointer(x, y) { mx = x; my = y; },
+    setTilt(x, y) { tilt = { x, y }; },
     setNodes(next) { nodes = next.slice(); if (nodes.length) SH.diffuse = genDiffuse(mulberry(5), N, nodes.length); else delete SH.diffuse; },
     setSeed(seed) { SH.print = genPrint(mulberry(seed), N, seed); SH.map = genMap(mulberry(seed ^ 99), N); seedVer++; },
     puff(s = 12) { if (RM || !g) return; for (let i = 0; i < N * 2; i++) V[i] += (Math.random() - .5) * s; },

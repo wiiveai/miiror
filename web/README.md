@@ -26,6 +26,7 @@ The miiror.com client: Vite and TypeScript, no framework, nothing loaded from an
 | `src/share` | the share card, its 2 buttons, and the press-and-hold image for in-app browsers |
 | `src/meta` | the Meta export reader for section 08: a zip reader, the parser, the worker and the download guide. The file never leaves the tab |
 | `src/ui` | hud, rail, toast, hesitation label |
+| `src/mobile` | the phone layout (`mobile.css`), the particle budget, the tilt button, the canvas clip and the `?fps` meter. See "On a phone" |
 | `src/readout` | the request to `GET /api/readout`, checked against the contract |
 | `src/timing` | section 02, step 2: times the timing servers and narrows the circle. See "Region timing" |
 | `src/trackers` | section 05's data: the referrer match, the snapshot files under `/data/trackers/`, and the words made from them |
@@ -109,3 +110,14 @@ Section 05 shows the companies with code on the site the visitor came from. The 
 3. On a match it fetches that one site file, `ne/news.example.json`. That path is the only place the page sends the site's name. With no match, the page sends nothing about the referrer and falls back to `_top.json`. The browser itself names the referring site to the edge in the `Referer` header of the page load, before any of this runs. The edge doesn't log it, and the section's copy says both things.
 
 The scene draws 8 companies at most, largest share first. Company, category, what it collects and the server place all come from the snapshot, and the sentences for what a company collects are the ones in `_meta.json`. `_meta.json`'s `line` is the CC BY 4.0 credit. It prints in section 05 and in the footer. With no snapshot the section names no company.
+
+## On a phone
+
+At 900 px and narrower each section with a scene (01, 02, 04, 05, 07) puts it in a sticky `.stage` at the top, 42% of the small viewport tall (62% in 05), and the text scrolls below it. The WebGL canvas is clipped each frame to that stage's box (`src/mobile/clip.ts`), so no particle is drawn anywhere else. Sections 03, 06, 08 and 09 have no stage and get no canvas. `svh` sizes the stage, so the iOS address bar folding away moves nothing. `viewport-fit=cover` and `env(safe-area-inset-*)` keep the header, the toast and the footer out of the notch and the home bar.
+
+- **Particle count.** A phone starts at 4,500, 7,000 or 11,000 points from the cores and memory the browser reports (`quality.ts`). After 30 frames that averaged under 54 fps it drops 20% and tries again, down to 2,500. It never goes back up. Desktop keeps 18,000 and 30,000. The current count is in `<html data-particles>`.
+- **Measuring.** Add `?fps` to the URL on a phone to see the frame rate and the count on the page. `node scripts/measure-fps.ts <url>` scrolls the page in a desktop browser with the CPU slowed 1x, 4x and 6x. That's a stand-in, not a phone.
+- **Pause label.** There's no cursor on a touch screen, so the label that said "hesitated" under a still pointer says "paused" at the bottom after 2.5 seconds without scrolling. It lands in the replay's moments as well.
+- **Tilt.** A "Tilt to move your reflection" button sits on the stage in 01, 04 and 07. It's there only on iOS, where the browser shows its own motion prompt, because guardrail 4 allows a motion read only after a press and that prompt. Once allowed, the figure follows the phone. The reading drives the figure and goes nowhere else.
+- **Section 05.** Company names are 12 px with the category at 11 px, and each label opens toward the middle of the screen from the side it sits on, so none runs off an edge.
+- **The grain overlay is off.** It blends over the canvas on every frame, which a phone's GPU pays for.
