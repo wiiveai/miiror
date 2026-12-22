@@ -1,11 +1,12 @@
 import './mobile.css';
 import { $$, el, reducedMotion } from '../dom';
 import type { Particles } from '../particles';
+import { asked } from '../ui/asked';
 import type { Toast } from '../ui/toast';
 import { createTiltReader, permission } from './tilt';
 
 /**
- * The phone's tilt button. Reading motion needs a press and, on iOS, the browser's own prompt (rule 4).
+ * The phone's tilt button. Reading motion needs a press and the browser's own prompt (guardrail 4), so it's offered only where there is one.
  * Once allowed, tilting moves the particle figure. The readings drive the scene and nothing else.
  */
 export function tiltButton({ particles, toast }: { particles: Particles; toast: Toast }): void {
@@ -24,6 +25,7 @@ export function tiltButton({ particles, toast }: { particles: Particles; toast: 
   };
   const press = async () => {
     let answer: 'granted' | 'denied' = 'denied';
+    asked();
     try { answer = await ask(); } catch { /* the prompt was dismissed */ }
     if (answer !== 'granted') return toast('Your phone said no, so nothing moves.');
     addEventListener('deviceorientation', onTilt);

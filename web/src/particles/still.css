@@ -1,0 +1,2 @@
+/* The 2D stand-in for the WebGL layer. Same box, same layer. */
+#gl2d{position:fixed;inset:0;width:100vw;height:100vh;z-index:var(--z-canvas);pointer-events:none}

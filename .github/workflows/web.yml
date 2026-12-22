@@ -1,0 +1,67 @@
+name: web
+
+# Typecheck, unit tests, build and the Playwright suite for the client.
+# The Playwright suite serves web/dist with the Content-Security-Policy read out of
+# edge/server/server.go, so a change to that file runs this too.
+
+on:
+  pull_request:
+    paths:
+      - web/**
+      - contract/**
+      - edge/server/server.go
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - .github/workflows/web.yml
+  push:
+    branches: [main]
+    paths:
+      - web/**
+      - contract/**
+      - edge/server/server.go
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - .github/workflows/web.yml
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # Only GitHub's own actions, each pinned to a commit. web/tests/workflow.test.ts fails on anything else.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      # pnpm comes from corepack, which ships with Node and reads the version from packageManager in package.json.
+      - run: corepack enable pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm --filter @miiror/web typecheck
+
+      - name: Unit tests
+        run: pnpm --filter @miiror/web test
+
+      - name: Build
+        run: pnpm --filter @miiror/web build
+
+      # The browser comes from Playwright's own download, at the version pinned in the lockfile.
+      - name: Install Chromium
+        run: pnpm --filter @miiror/web exec playwright install --with-deps chromium
+
+      - name: Playwright
+        run: pnpm --filter @miiror/web test:e2e

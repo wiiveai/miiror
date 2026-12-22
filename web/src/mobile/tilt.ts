@@ -31,9 +31,13 @@ export function createTiltReader(): { read(beta: number, gamma: number, angle: n
 
 type Ask = () => Promise<'granted' | 'denied'>;
 
-/** iOS asks the person. Other browsers need no prompt, and are still asked for by a button press. */
-export function permission(): Ask | null {
-  if (typeof DeviceOrientationEvent === 'undefined') return null;
+/**
+ * The browser's own motion prompt, or null where there is none. Guardrail 4 reads motion only after a press and that prompt.
+ * WebKit (every iOS browser) shows one. Chrome has requestPermission too but answers "granted" without asking by default,
+ * so the method alone proves nothing and no other browser is offered tilt.
+ */
+export function permission(vendor = navigator.vendor): Ask | null {
+  if (!vendor.startsWith('Apple') || typeof DeviceOrientationEvent === 'undefined') return null;
   const api = DeviceOrientationEvent as unknown as { requestPermission?: Ask };
-  return api.requestPermission ? () => api.requestPermission!() : () => Promise.resolve('granted');
+  return api.requestPermission ? () => api.requestPermission!() : null;
 }

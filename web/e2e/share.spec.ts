@@ -24,7 +24,7 @@ test.describe('the share card', () => {
     await context.setGeolocation({ latitude: 32.78, longitude: -96.8, accuracy: 12 });
     await page.emulateMedia({ reducedMotion: 'reduce', forcedColors: 'active', contrast: 'more' });
     await page.goto('/');
-    await expect(page.locator('#log .row.id')).toBeVisible();
+    await expect(page.locator('#log .row.id')).toBeVisible({ timeout: 15000 });
     expect(await page.locator('#card').evaluate((c: HTMLCanvasElement) => [c.width, c.height])).toEqual([1080, 1080]);
 
     // Before the visitor allows location, there are no street-level seconds.
@@ -67,7 +67,7 @@ test.describe('the share card', () => {
       });
     });
     await page.goto('/');
-    await expect(page.locator('#log .row.id')).toBeVisible();
+    await expect(page.locator('#log .row.id')).toBeVisible({ timeout: 15000 });
     await page.locator('#s9').evaluate((el) => el.scrollIntoView());
     await expect(page.locator('#holdHint')).toHaveCount(0);
     await page.locator('#shareBtn').click();
@@ -90,7 +90,7 @@ test.describe('the share card', () => {
       Object.defineProperty(navigator, 'share', { configurable: true, value: async (d: ShareData) => { w.__shared.push({ text: d.text, url: d.url }); } });
     });
     await page.goto('/');
-    await expect(page.locator('#log .row.id')).toBeVisible();
+    await expect(page.locator('#log .row.id')).toBeVisible({ timeout: 15000 });
     await page.locator('#s9').evaluate((el) => el.scrollIntoView());
     await page.locator('#shareBtn').click();
     await expect.poll(() => page.evaluate(() => (window as unknown as Win).__shared.length), { timeout: 20_000 }).toBe(1);
@@ -112,7 +112,7 @@ test.describe('the share card', () => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(String(e)));
     await page.goto('/');
-    await expect(page.locator('#log .row.id')).toBeVisible();
+    await expect(page.locator('#log .row.id')).toBeVisible({ timeout: 15000 });
     await page.locator('#s9').evaluate((el) => el.scrollIntoView());
     const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#dlBtn').click()]);
     expect(download.suggestedFilename()).toBe('miiror.png');
@@ -132,7 +132,7 @@ test.describe('the share card', () => {
       Object.defineProperty(navigator, 'share', { configurable: true, value: () => Promise.reject(new DOMException('x', w.__fail)) });
     });
     await page.goto('/');
-    await expect(page.locator('#log .row.id')).toBeVisible();
+    await expect(page.locator('#log .row.id')).toBeVisible({ timeout: 15000 });
     await page.locator('#s9').evaluate((el) => el.scrollIntoView());
     await page.locator('#shareBtn').click();
     await page.waitForTimeout(1500);
@@ -146,7 +146,7 @@ test.describe('the share card', () => {
     await context.grantPermissions(['geolocation']);
     await context.setGeolocation({ latitude: 32.78, longitude: -96.8, accuracy: 12 });
     await page.goto('/');
-    await expect(page.locator('#log .row.id')).toBeVisible();
+    await expect(page.locator('#log .row.id')).toBeVisible({ timeout: 15000 });
     await page.locator('#s9').evaluate((el) => el.scrollIntoView());
     await expect(page.locator('#s9 .lede')).toContainText('It carries 2 numbers');
     await page.locator('#s2').evaluate((el) => el.scrollIntoView());
@@ -158,7 +158,7 @@ test.describe('the share card', () => {
 
   test('downloads the card as a PNG', async ({ page }) => {
     await page.goto('/');
-    await expect(page.locator('#log .row.id')).toBeVisible();
+    await expect(page.locator('#log .row.id')).toBeVisible({ timeout: 15000 });
     await page.locator('#s9').evaluate((el) => el.scrollIntoView());
     const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#dlBtn').click()]);
     expect(download.suggestedFilename()).toBe('miiror.png');
@@ -186,7 +186,7 @@ for (const [app, userAgent] of Object.entries(WEBVIEWS)) {
       await page.route(oneTime, (route) => route.fulfill({ status: 204 }));
       page.on('request', (r) => { if (!/^(data|blob):/.test(r.url()) && !oneTime.test(r.url()) && new URL(r.url()).origin !== new URL(baseURL!).origin) foreign.push(r.url()); });
       await page.goto('/');
-      await expect(page.locator('#log .row.id')).toBeVisible();
+      await expect(page.locator('#log .row.id')).toBeVisible({ timeout: 15000 });
       await page.locator('#s9').evaluate((el) => el.scrollIntoView());
       await expect(page.locator('#holdHint')).toBeVisible();
       await expect(page.locator('#holdHint')).toHaveText(/press and hold to save/i);

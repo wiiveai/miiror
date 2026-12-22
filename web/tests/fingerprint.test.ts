@@ -228,6 +228,8 @@ describe('the 6 reveals', () => {
     expect(hit.map((s) => s[0])).not.toContain('incognito');
     expect(hit.find((s) => s[0] === 'private window')?.[1]).toBe("You're in a private window. It didn't hide any of this.");
     expect(hit.find((s) => s[0] === 'private window')?.[2]).toContain('Yours is 1.5 GB.');
+    // A small disk gives a low number in a normal window too, so the line is labelled as a guess.
+    expect(hit.find((s) => s[0] === 'private window')?.[3]).toBe('A GUESS');
   });
   it('name apps only on a confident font match', () => {
     expect(keys(signals, null, fp())).not.toContain('installed apps');

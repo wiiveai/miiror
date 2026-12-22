@@ -1,9 +1,12 @@
 import { $, $$, reducedMotion } from '../dom';
 import type { Readout } from '../readout/types.gen';
+import { asked } from '../ui/asked';
 import { regionStep } from '../timing/step';
 import type { Ctx, Section } from './ctx';
 
 const km = (n: number): string => String(n >= 10 ? Math.round(n) : Math.round(n * 10) / 10);
+/** "1 hop", "6 hops". */
+const hopCount = (n: number): string => `${n} hop${n === 1 ? '' : 's'}`;
 
 /** The particle layer calls this each frame the map is up, to size the dashed ring around the visitor. */
 export function sizeRing(diameterPx: number): void {
@@ -52,7 +55,7 @@ export function s02({ signals: S, readout, hud, particles, recorder }: Ctx): Sec
   btn.addEventListener('click', () => {
     const t = performance.now();
     if (!navigator.geolocation) { msg.textContent = 'This browser has no location to give. Good browser.'; return; }
-    msg.textContent = 'Your browser is asking you now.';
+    msg.textContent = 'Your browser is asking you now.'; asked();
     // Only the accuracy is read. The coordinates aren't kept, drawn or sent.
     navigator.geolocation.getCurrentPosition((pos) => {
       S.geoSecs = ((performance.now() - recorder.t0) / 1000).toFixed(0);
@@ -72,13 +75,13 @@ export function s02({ signals: S, readout, hud, particles, recorder }: Ctx): Sec
   return {
     enter() {
       hud.read('clock against network');
-      if (radius != null) { best = radius; stepNet.classList.add('on'); narrow(1, `± ${km(radius)} km`); hud.read('network location'); }
+      if (radius != null) { best = radius; stepNet.classList.add('on'); if (!exact) narrow(1, `± ${km(radius)} km`); hud.read('network location'); }
       const network = geo?.lat != null && geo.lon != null && radius != null ? { lat: geo.lat, lon: geo.lon, km: radius } : null;
       void regionStep({ network, best: () => best, narrowTo: (r) => { best = r; if (!exact) narrow(2, `± ${km(r)} km`); }, hud });
       if (rtt == null || dist == null) return;
       setTimeout(() => {
         stepTime.classList.add('on'); hud.read('round-trip time');
-        $('#pings').textContent = [`${km(rtt)} ms round trip`, tcp?.hops != null ? `${tcp.hops} hop${tcp.hops === 1 ? '' : 's'}, a guess` : ''].filter(Boolean).join(' · ');
+        $('#pings').textContent = [`${km(rtt)} ms round trip`, tcp?.hops != null ? `${hopCount(tcp.hops)}, a guess` : ''].filter(Boolean).join(' · ');
         if (tcp?.hops != null) hud.read('hop count');
         if (best == null || dist < best) { best = dist; if (!exact) narrow(2, `≈ ${km(dist)} km`); }
       }, reducedMotion() ? 0 : 1800);

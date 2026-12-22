@@ -5,12 +5,13 @@
  * svh is the viewport with the iOS address bar showing, so nothing jumps when it folds away. lvh is the largest it gets.
  */
 .tiltbtn{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);pointer-events:auto;min-height:44px;padding:0 18px;border:1px solid var(--line);border-radius:999px;background:var(--panel);font:500 12px/1 var(--mono);white-space:nowrap;cursor:pointer}
+body:has(#gl[hidden]) .tiltbtn{display:none}
 
 @media (max-width:900px){
   :root{--hud-h:calc(env(safe-area-inset-top,0px) + 46px);--pad:max(20px,env(safe-area-inset-left,0px),env(safe-area-inset-right,0px))}
   html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
   main,footer{z-index:auto}
-  #gl{width:100%;height:100vh;height:100lvh;z-index:3;background:var(--bg);transition:background-color 1s var(--ease)}
+  #gl,#gl2d{width:100%;height:100vh;height:100lvh;z-index:3;background:var(--bg);transition:background-color 1s var(--ease)}
 
   body::after{display:none}
   .hud{padding:calc(env(safe-area-inset-top,0px) + 10px) var(--pad) 10px;background:color-mix(in srgb,var(--bg) 90%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}

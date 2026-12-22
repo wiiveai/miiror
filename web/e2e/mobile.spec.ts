@@ -112,6 +112,7 @@ test.describe('phone behaviour', () => {
 
   test('moves the reflection with the phone only after the button, and asks first where the browser asks', async ({ page }) => {
     await page.addInitScript(() => {
+      Object.defineProperty(Navigator.prototype, 'vendor', { get: () => 'Apple Computer, Inc.' });
       const w = window as unknown as { __asked: number };
       w.__asked = 0;
       const D = window.DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> };
@@ -122,6 +123,7 @@ test.describe('phone behaviour', () => {
     await page.locator('#s1 .tiltbtn').click();
     expect(await page.evaluate(() => (window as unknown as { __asked: number }).__asked)).toBe(1);
     await expect(page.locator('.tiltbtn')).toHaveCount(0);
+    await expect(page.locator('#permN')).toHaveText('1');
     await expect(page.locator('#toast')).toContainText('goes nowhere');
     await page.evaluate(() => { const e = new Event('deviceorientation'); Object.assign(e, { beta: 60, gamma: 0 }); dispatchEvent(e); });
     await page.evaluate(() => { const e = new Event('deviceorientation'); Object.assign(e, { beta: 60, gamma: 30 }); dispatchEvent(e); });
@@ -129,12 +131,36 @@ test.describe('phone behaviour', () => {
 
   test('leaves the reflection still when the phone says no', async ({ page }) => {
     await page.addInitScript(() => {
+      Object.defineProperty(Navigator.prototype, 'vendor', { get: () => 'Apple Computer, Inc.' });
       (window.DeviceOrientationEvent as unknown as { requestPermission: () => Promise<string> }).requestPermission = async () => 'denied';
     });
     await ready(page);
     await page.locator('#s1 .tiltbtn').click();
     await expect(page.locator('#toast')).toContainText('said no');
     await expect(page.locator('#s1 .tiltbtn')).toHaveCount(1);
+  });
+
+  test('offers no tilt where the browser would hand over motion without asking', async ({ page }) => {
+    await page.addInitScript(() => {
+      (window.DeviceOrientationEvent as unknown as { requestPermission: () => Promise<string> }).requestPermission = async () => 'granted';
+    });
+    await ready(page);
+    await expect(page.locator('.tiltbtn')).toHaveCount(0);
+  });
+
+  test('keeps the still 2D layer inside the stage too, when there is no WebGL', async ({ page }) => {
+    await page.addInitScript(() => {
+      const real = HTMLCanvasElement.prototype.getContext as (this: HTMLCanvasElement, type: string, ...rest: unknown[]) => unknown;
+      HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+        return type === 'webgl' ? null : real.call(this, type, ...rest);
+      } as typeof HTMLCanvasElement.prototype.getContext;
+    });
+    await ready(page);
+    const clip = () => page.evaluate(() => document.querySelector<HTMLElement>('#gl2d')!.style.clipPath);
+    await expect.poll(clip).toMatch(/^inset\(/);
+    await page.locator('#s3').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    await page.mouse.wheel(0, 400);
+    await expect.poll(clip, { message: 'no stage, nothing drawn' }).toMatch(/^inset\(0(px)? 0(px)? 100%/);
   });
 
   test('sizes the particle budget to the device and reports it', async ({ page }) => {
@@ -144,3 +170,14 @@ test.describe('phone behaviour', () => {
     expect(n).toBeLessThanOrEqual(11000);
   });
 });
+
+for (const [name, viewport] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844 }]] as const) {
+  test(`the particle canvas is sized to its box on ${name}`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await ready(page);
+    await expect.poll(() => page.locator('#gl').evaluate((c: HTMLCanvasElement) => {
+      const dpr = Math.min(devicePixelRatio || 1, 2);
+      return [c.width - Math.floor(innerWidth * dpr), c.height - Math.floor(c.clientHeight * dpr)];
+    })).toEqual([0, 0]);
+  });
+}
