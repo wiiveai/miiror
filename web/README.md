@@ -98,11 +98,12 @@ After a contract change, run `gen:readout`. A test fails until you do.
 2. The visit walks the 9 sections, allows a fake position, types in section 06, reveals it, plays the replay, copies, drops a zip and picks a JSON file from the Meta fixture, and downloads and shares the card. It runs with reduced motion and forced colours on.
 3. Every request from the page and its worker is recorded, and the run fails if any of them:
    - names a host that isn't `miiror.com` or under it
-   - has a body (the page sends none)
+   - has a body (the page sends none). Playwright can't read a `Blob` or stream body, so `content-length` counts too, and a POST that states no length fails
    - holds, as text, URL-encoded, base64 or hex, in the URL, a header or the body: the typed string, the fake coordinates, the device ID, a replay event or any accessibility setting
    - holds a 24-byte stretch of the dropped file or zip, or a business name from it
+   The run also fails on any use of `RTCPeerConnection`: WebRTC reaches any host, the policy doesn't stop it and Playwright sees no request.
 4. The edge's own log and counts file get the same search.
-5. A second test sends the typed string to our own edge on purpose and checks that the search finds it, so a search that has stopped working fails the run.
+5. 3 more tests plant leaks on purpose (the typed string sent to our own edge, `Blob`, form and stream bodies, and a WebRTC connection) and check that each is caught, so a check that has stopped working fails the run.
 
 The page has no rrweb. What the replay records is pointer points and marks, so the search looks for rrweb's field names and for the sentences the marks are made of. The timing servers are Cloud Run in production, so the edge in this run has no `/t` and the browser logs a CORS error for each. The test leaves those out and nothing else.
 

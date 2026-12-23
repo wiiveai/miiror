@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { findLeaks, foreignHosts, windows, type Seen } from '../privacy/leaks';
+import { findLeaks, foreignHosts, windows, withBody, type Seen } from '../privacy/leaks';
 
 // The checker behind `pnpm test:privacy` has to find a leak in every shape one can take, or the suite proves nothing.
 
@@ -28,6 +28,16 @@ describe('findLeaks', () => {
   });
   it('is quiet on a request that carries none of it', () => {
     expect(findLeaks([req('https://miiror.com/api/count/visit')], [{ name: 't', text: typed }])).toEqual([]);
+  });
+});
+
+describe('withBody', () => {
+  const x = 'https://miiror.com/x';
+  it('flags a body Playwright read, one it could not but that states a length, and one that states none', () => {
+    for (const s of [req(x, 'abc'), req(x, null, { 'content-length': '27' }), req(x)]) expect(withBody([s]), JSON.stringify(s)).toHaveLength(1);
+  });
+  it('is quiet on an empty POST and on a GET', () => {
+    expect(withBody([req(x, null, { 'content-length': '0' }), { method: 'GET', url: x, headers: {}, body: null }])).toEqual([]);
   });
 });
 

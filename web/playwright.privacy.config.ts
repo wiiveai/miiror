@@ -13,6 +13,7 @@ export default defineConfig({
   testMatch: /\.spec\.ts$/,
   reporter: 'list',
   workers: 1,
+  timeout: 90_000,
   use: {
     baseURL: 'https://miiror.com',
     ignoreHTTPSErrors: true,

@@ -39,6 +39,19 @@ export function windows(file: Buffer, size = 24, step = 16): Buffer[] {
   return out;
 }
 
+const BODILESS = new Set(['GET', 'HEAD', 'OPTIONS']);
+/**
+ * Requests that carry a body. Playwright reads `null` for a Blob, a File in FormData or a stream, so `content-length` counts too,
+ * and a request that could carry a body but states no length is counted as carrying one.
+ */
+export function withBody(seen: Seen[]): string[] {
+  return seen.flatMap((r) => {
+    const length = r.headers['content-length'];
+    const empty = !r.body?.length && (length === undefined ? BODILESS.has(r.method) : Number(length) === 0);
+    return empty ? [] : [`${r.method} ${r.url} ${length ?? 'unstated'} bytes`];
+  });
+}
+
 const OURS = /^(?:[a-z0-9-]+\.)*miiror\.com$/;
 /** Hosts that aren't miiror.com or a subdomain. data: and blob: never leave the browser, so they're skipped. */
 export function foreignHosts(seen: Seen[]): string[] {

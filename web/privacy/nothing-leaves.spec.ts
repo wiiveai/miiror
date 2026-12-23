@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test, type Page, type Request } from '@playwright/test';
 import { load, tour, watchErrors } from '../e2e/lib';
 import { makeZip } from '../tests/helpers/zip';
-import { findLeaks, foreignHosts, windows, type Needle, type Seen } from './leaks';
+import { findLeaks, foreignHosts, windows, withBody, type Needle, type Seen } from './leaks';
 
 // WII-6806. Guardrail 1, proved on the built page against the real edge binary:
 // a full visit, then every request the browser made is searched for everything the visitor made.
@@ -60,8 +60,16 @@ async function drop(page: Page, name: string, bytes: Buffer) {
   await page.locator('#drop').dispatchEvent('drop', { dataTransfer: dt });
 }
 
+const RTC_USED = 'miiror: RTCPeerConnection used';
+/** WebRTC reaches any host: the policy doesn't stop it and Playwright sees no request. The page uses none, so any use is an error. */
+const forbidWebRTC = (page: Page) => page.addInitScript((message) => {
+  const used = function () { console.error(message); throw new Error(message); };
+  Object.assign(window, { RTCPeerConnection: used, webkitRTCPeerConnection: used });
+}, RTC_USED);
+
 /** The whole visit: 9 sections, typing, the replay, a fake position, a dropped Meta file and the share card. */
 async function visit(page: Page): Promise<string> {
+  await forbidWebRTC(page);
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
     Object.defineProperty(navigator, 'share', { configurable: true, value: () => Promise.resolve() });
@@ -125,7 +133,7 @@ test('nothing the visitor makes leaves the browser, and every request goes to mi
 
   expect(foreignHosts(seen), 'requests to a host that is not miiror.com or under it').toEqual([]);
   expect(findLeaks(seen, needles(deviceId)), 'things the visitor made, found in a request').toEqual([]);
-  expect(seen.filter((r) => r.body && r.body.length > 0).map((r) => `${r.method} ${r.url} ${r.body!.length} bytes`), 'requests with a body').toEqual([]);
+  expect(withBody(seen), 'requests with a body').toEqual([]);
 
   const edgeSide = [logFile, countsFile].map((f) => { try { return readFileSync(f); } catch { return Buffer.alloc(0); } });
   const edgeSeen: Seen[] = edgeSide.map((body, i) => ({ method: 'FILE', url: i ? 'counts.json' : 'requests.log', headers: {}, body }));
@@ -145,4 +153,32 @@ test('the check catches a leak: the typed string sent to our own edge is found',
   const hits = findLeaks(seen, [{ name: 'typed', text: typed }]);
   expect(hits).toHaveLength(2);
   expect(foreignHosts([{ method: 'GET', url: 'https://example.net/x', headers: {}, body: null }])).toEqual(['https://example.net/x']);
+});
+
+test('the check catches a leak: a Blob or streamed body is flagged, though Playwright cannot read it', async ({ page }) => {
+  const { seen, done } = record(page);
+  await load(page, 15_000);
+  await page.evaluate((t) => {
+    navigator.sendBeacon('/api/count/visit?by=beacon', new Blob([t]));
+    const form = new FormData();
+    form.append('f', new File([t], 'x'));
+    navigator.sendBeacon('/api/count/visit?by=form', form);
+    void fetch('/api/count/visit?by=blob', { method: 'POST', body: new Blob([t]) }).catch(() => undefined);
+    void fetch('/api/count/visit?by=stream', { method: 'POST', body: new Blob([t]).stream(), duplex: 'half' } as RequestInit).catch(() => undefined);
+  }, TYPED);
+  const planted = () => withBody(seen).map((line) => /\?by=(\w+)/.exec(line)?.[1]).sort();
+  await expect.poll(planted).toEqual(['beacon', 'blob', 'form', 'stream']);
+  await done();
+});
+
+test('the check catches a leak: any use of WebRTC is an error', async ({ page }) => {
+  const errors = watchErrors(page);
+  await forbidWebRTC(page);
+  await load(page, 15_000);
+  const threw = await page.evaluate(() => ['RTCPeerConnection', 'webkitRTCPeerConnection'].map((name) => {
+    const Peer = (window as unknown as Record<string, typeof RTCPeerConnection>)[name];
+    try { new Peer({ iceServers: [{ urls: 'stun:example.net:3478' }] }); return false; } catch { return true; }
+  }));
+  expect(threw).toEqual([true, true]);
+  await expect.poll(() => errors.filter((e) => e === RTC_USED)).toHaveLength(2);
 });
